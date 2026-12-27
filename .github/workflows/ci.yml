@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+name: PC Engine CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 15
+    steps:
+      - name: Install open source tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git make g++ python3 verilator yosys
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: cores/fes-pce
+      - name: Check portable source notices
+        working-directory: cores/fes-pce
+        run: |
+          cmp COPYING ../../LICENSE
+          for file in Makefile rtl/*.sv sim/*.cpp sim/*.h; do
+            grep -Fq 'SPDX-License-Identifier: GPL-2.0-or-later' "$file" || { echo "Check $file"; exit 1; }
+          done
+      - name: Run lint, eight simulations and generic synthesis
+        run: make -C cores/fes-pce -j2 test synth
+
+  de25:
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 15
+    steps:
+      - name: Install simulation and HuCard tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git make g++ python3 verilator cc65
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          path: family
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: fes-system/fes
+          ref: 28baa00ec944e3856672e487d97d26d8e49cf982
+          persist-credentials: false
+          path: platform
+          sparse-checkout: |
+            sources/misteross/boards/de25nano
+            sources/misteross/cores/fes-common
+            sources/misteross/diagnostics/mister-pce
+            sources/misteross/scripts
+      - name: Check licences and clock plan, simulate HuCard and ISO loading
+        run: make -C family/boards/de25nano/pce -j2 FES_DIR="$PWD/platform" test
