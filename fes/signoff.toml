@@ -14,3 +14,11 @@ rule = "TMC-20602"
 name = "cartridge-cache-and-console-enables"
 match = { 0 = '<emu>(?:(?:cart|disc)\|[A-Za-z0-9_.$:~\[\]-]+|(?:tick|sgx|mode|clear_addr|reset_sync|sectors|host\|(?:status|cfg|ioctl_download|ioctl_index|ioctl_wr))(?:\[\d+\])?(?:~DUPLICATE|~_Duplicate(?:_?\d+)?)?)' }
 qualifier = """The cartridge cache, ISO byte stream and console enable registers are in the single 42.954545 MHz domain. Download, reset and mode changes inhibit CPU transactions and invalidate many cache entries together. Fanout and placement vary by seed. The memory port crosses to the board in the shell's separately reviewed DDRAM queues. This entry covers only the core-side placement advisory."""
+
+[[basis]]
+rule = "TMC-20602"
+name = "media-mount-reset-enable"
+count = 1
+minimum = 0
+match = { 0 = '<emu>host\|img_mounted\[0\]' }
+qualifier = """The single hps_io disc slot pulses img_mounted[0] on clk_sys. PCE.sv uses that pulse on the same clock to latch the sector count and reset the console for a media change. TMC-20602 measures the spread of those endpoints. The routed setup and hold checks still apply."""
