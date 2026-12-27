@@ -48,10 +48,16 @@ git archive --format=tar.gz --prefix=fes-pce/ -o fes-pce.tar.gz HEAD:cores/fes-p
 
 ## Status and origin
 
-This is development RTL. The simulations cover synthetic programs and device
-transactions. Commercial System Card boot, game compatibility and physical
-hardware acceptance remain unverified. There is no sealed FES package or
-distribution pin.
+The [FES cartridge port](https://github.com/fes-system/fes-pce/tree/fes)
+runs on DE25-Nano as `mister.fes-pce`. Use a headerless `.pce` for PC Engine
+or TurboGrafx-16 and `.sgx` for SuperGrafx. For US cartridges set **Console**
+to **USA** in the core options. A region change resets the machine.
+
+[Cartridge results](fes/tested.toml) distinguish a launch from actual play.
+The [DE25 run record](https://github.com/fes-system/fes/pull/1394#issuecomment-8116654326)
+identifies the sealed package and the controls tested. These are short trials.
+The package does not expose CD loading or save export. CD tests here use
+synthetic data. Commercial System Card boot remains unverified.
 
 The initial RTL comes from the [original FES development branch at
 f2dfd3eec](https://github.com/fes-system/fes/tree/f2dfd3eec9ff415731139b555ec98586a35d3a98/sources/misteross/cores/fes-pce).

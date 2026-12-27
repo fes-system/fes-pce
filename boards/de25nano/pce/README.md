@@ -54,5 +54,7 @@ For an experimental fit, use the [DE25 shell workflow](https://github.com/fes-sy
 from a clean FES checkout with Quartus Pro 26.3. Pass the absolute path of
 the checked `.build/port` to `--port` and use `--core-id mister.pce`.
 The [PLL model](sim/shell_top.sv) belongs only to simulation.
-This path produces a diagnostic candidate. Timing closure, sealing, save
-export, mixed-mode discs and kit validation are still open.
+This path produces a diagnostic candidate. For the DE25 cartridge package
+use the [port on the fes branch](https://github.com/fes-system/fes-pce/tree/fes/boards/de25nano/pce)
+and core ID `mister.fes-pce`. Its [kit results](../../../fes/tested.toml)
+apply only to the listed package.
