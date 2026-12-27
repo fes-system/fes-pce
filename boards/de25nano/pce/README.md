@@ -2,12 +2,45 @@
 
 # Optional DE25 adapter
 
-The [DE25 adapter](../../../PCE.sv) accepts a HuCard or System Card in slot 0 and
-SuperGrafx in slot 1. It uses the shell's HPS DDR window and a one-track
-ISO slot. Load the card first and then mount the ISO. Replacing a loaded
-card detaches the old disc. A region or SuperGrafx mode change resets the
-console. Downloads clear backup RAM. Soft resets preserve it.
-It does not yet export saves or implement the FES mixed-disc transport.
+The [DE25 adapter](../../../PCE.sv) accepts a HuCard or System Card in
+file slot 0 and SuperGrafx in file slot 1. It uses the shell's HPS DDR
+window for the card and the read-only S0 slot for a CD-ROM. A region or
+SuperGrafx mode change resets the console. Downloads clear backup RAM.
+Soft resets preserve it. There is no save export.
+
+## Launch a CD
+
+Use a FogCast host and DE25 kit software with PC Engine CD support. Configure
+a `pcecd` library and set `firmware.pce_cd_system_card` to your own 256 KiB
+System Card. Scan the library, select a disc, then press Run at the System
+Card prompt. The library accepts a single Mode 1 ISO with 2048-byte sectors,
+a CUE sheet with raw BIN or IMG tracks and standalone CD CHD images.
+Extract archives first. The card and any files named by the sheet must
+be available to FogCast. The normal cartridge importer remains for HuCards.
+
+## Disc interface
+
+The host loads the System Card under reset, mounts the disc and releases
+reset. On a replacement, stop the previous host worker and reset the shell
+to end outstanding SD transactions. Soft resets re-read the directory.
+The [disc reader](../../../rtl/pce_sd_disc.sv) holds the guest clock enable
+low until it has loaded the track table. It accepts only ordered, complete
+bursts of 16-bit words under ACK. Consecutive audio sectors alternate
+between two RAM banks for read-ahead. There is no read past the leadout.
+
+* ISO has one data track starting at LBA 0. Read four 512-byte blocks
+  starting at `4 * LBA`.
+* PCD is the runtime's virtual SD view of a verified FESPCD2 stream.
+  Its size is `512 + 4096 * sector_count` bytes. Block zero holds a
+  little-endian 32-bit directory. Word zero stores the track count in
+  bits 31–24 and the exclusive leadout in bits 20–0. Words 1–99 store
+  the index-1 LBA in bits 20–0 and the data flag in bit 31.
+* Each PCD sector starts at block `1 + 8 * LBA`. Fetch four blocks for
+  2048 data bytes or five for 2352 audio bytes. Ignore the final 208 bytes
+  of audio padding. CD-DA samples are signed little-endian stereo at
+  44.1 kHz. The host supplies silence in pregaps. The directory describes
+  index 1 only. See [CD limitations](../../../cores/fes-pce/CD.md#fidelity-and-references).
+
 The adapter runs its fixed PLL directly from the board clock from power-up.
 It depends on the FES shell holding RESET until the host asserts RUN and
 the DDR window is granted. A three-stage synchronizer brings that request
@@ -30,8 +63,7 @@ For a cartridge launch, give FogCast a headerless `.pce` image or a
 `.sgx` image for SuperGrafx. The shell reads the file name extension to
 choose the slot. The pad maps A and B to I and II, Select to Select,
 and Start to Run. No game or System Card is distributed with this port.
-The package advertises cartridge support only. Save export and CD
-launch through the FES library remain open.
+The package advertises only cartridge extensions to the single-file importer.
 
 Select individual checks by replacing `test` with one of these targets.
 
@@ -39,7 +71,8 @@ Select individual checks by replacing `test` with one of these targets.
 | --- | --- |
 | `check-fes` | Checks the [licence record](../../../fes/licenses.json), shell interface and PLL plan against the root QIP. |
 | `diagnostic` | Assembles the FES HuCard diagnostic, then checks RGB, stereo and backup RAM across a soft reset in the console simulation. |
-| `shell-test` | Runs `check-fes` and drives the real `hps_io` with a simulated DDR port and clock. The test loads a cartridge, switches to a synthetic SuperGrafx System Card, mounts a single-track ISO and checks the guest's readback of four blocks. |
+| `shell-test` | Runs `check-fes` and drives the real `hps_io` with a simulated DDR port and clock. The test loads a cartridge, switches to a synthetic SuperGrafx System Card, mounts a single-track ISO and checks the guest's readback from both ISO and a second-track PCD data sector. |
+| `disc-test` | Tests 99 tracks, malformed replies, soft reset, audio backpressure, next-sector prefetch and leadout bounds. |
 
 ## Package the checked sources
 

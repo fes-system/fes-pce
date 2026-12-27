@@ -52,10 +52,13 @@ git archive --format=tar.gz --prefix=fes-pce/ -o fes-pce.tar.gz HEAD:cores/fes-p
 
 ## Status and origin
 
-This is development RTL. The simulations cover synthetic programs and device
-transactions. Commercial System Card boot, game compatibility and physical
-hardware acceptance remain unverified. There is no sealed FES package or
-distribution pin.
+The DE25 port runs headerless PC Engine and TurboGrafx-16 HuCards
+(`.pce`) and SuperGrafx cartridges (`.sgx`). For US cartridges select
+**Console** then **USA**. The [CD adapter](boards/de25nano/pce/README.md#launch-a-cd)
+uses a separate PC Engine CD library and a user-supplied System Card.
+Support is experimental. The simulation tests use generated data and do
+not establish commercial game compatibility. The [portable ISO bridge](cores/fes-pce/rtl/pce_iso.sv)
+remains independent of the DE25 transport.
 
 The initial RTL comes from the [original FES development branch at
 f2dfd3eec](https://github.com/fes-system/fes/tree/f2dfd3eec9ff415731139b555ec98586a35d3a98/sources/misteross/cores/fes-pce).

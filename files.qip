@@ -7,7 +7,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE cores/fes-pce/rtl/pce_adpcm.sv
 set_global_assignment -name SYSTEMVERILOG_FILE cores/fes-pce/rtl/pce_cd.sv
 set_global_assignment -name SYSTEMVERILOG_FILE cores/fes-pce/rtl/pce_console.sv
 set_global_assignment -name SYSTEMVERILOG_FILE cores/fes-pce/rtl/pce_cart.sv
-set_global_assignment -name SYSTEMVERILOG_FILE cores/fes-pce/rtl/pce_iso.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/pce_sd_disc.sv
 set_global_assignment -name SYSTEMVERILOG_FILE PCE.sv
 set_global_assignment -name VERILOG_FILE rtl/pll.v
 set_global_assignment -name VERILOG_FILE rtl/pll/pll_0002.v

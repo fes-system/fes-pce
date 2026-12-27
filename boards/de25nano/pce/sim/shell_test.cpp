@@ -24,7 +24,7 @@ int main(int argc, char **argv) {
     unsigned cycle = 0, pending = 0, reads = 0, writes = 0;
     uint64_t word = 0;
     auto step = [&]() {
-        check(++cycle < 6000000, "shell timeout");
+        check(++cycle < 8500000, "shell timeout");
         d.dd_busy = (cycle % 23 < 6);
         d.dd_valid = pending && !--pending;
         d.dd_read = word;
@@ -111,31 +111,46 @@ int main(int argc, char **argv) {
         }
     }
 
-    // Replace the HuCard, then mount a 200-sector data image. Exercise
-    // image selection, SD polling and the real hps_io halfword stream.
-    load(disc_program(), 1);
-    d.user_io = 1; send(0x1d); send(0x4000); send(6); send(0); send(0); end();
-    d.user_io = 1; send(0x1c); send(0x81); end();
-    save.assign(2048, 0);
-    for (int b = 0; b < 4; ++b) {
+    auto expect_read = [&](unsigned lba, unsigned count) {
         for (;;) {
             d.user_io = 1; send(0x16);
-            const bool read = d.host_reply & 1;
+            const unsigned status = d.host_reply;
             send(0); send(0);
             unsigned block = d.host_reply;
             send(0);
             block |= unsigned(d.host_reply) << 16;
             end();
-            if (!read) continue;
-            check(block == 28u + b, "wrong ISO block in shell");
-            break;
+            if (!(status & 1)) continue;
+            check(status == (0x8081 | ((count - 1) << 9)), "wrong SD burst size or slot");
+            check(block == lba, "wrong disc block");
+            return;
         }
+    };
+    for (bool mixed : {false,true}) {
+        // Replace the card, then mount a 200-sector ISO or a three-track
+        // image with data on track 2. Both run the same guest READ(6).
+        load(disc_program(), 1);
+        unsigned size = mixed ? 512 + 200*4096 : 200*2048;
+        d.user_io = 1; send(0x1d); send(size & 0xffff); send(size >> 16); send(0); send(0); end();
+        d.user_io = 1; send(0x1c); send(0x81); end();
+        save.assign(2048, 0);
+        if (mixed) {
+            expect_read(0, 1);
+            d.user_io = 1; send(0x17);
+            for (unsigned word = 0; word < 128; ++word) {
+                unsigned entry = word == 0 ? 0x030000c8 : word == 2 ? 0x80000007 :
+                                 word == 3 ? 100 : 0;
+                send(entry & 0xffff); send(entry >> 16);
+            }
+            end();
+        }
+        expect_read(mixed ? 57 : 28, 4);
         d.user_io = 1; send(0x17);
-        for (int i = 0; i < 512; i += 2)
+        for (int i = 0; i < 2048; i += 2)
             send(uint8_t(i*17+3) | (uint8_t(i*17+20) << 8));
         end();
+        while (save[11] != 0x5a) step();
+        check(save[6] == 3 && save[7] == 242 && save[1] == 0x55, "disc or SGX mismatch");
     }
-    while (save[11] != 0x5a) step();
-    check(save[6] == 3 && save[7] == 242 && save[1] == 0x55, "ISO or SGX mismatch");
-    std::puts("hps_io + DDR model: SGX reload, ISO mount, SD blocks 28-31 and READ(6) passed");
+    std::puts("hps_io + DDR model: SGX reload, ISO and mixed disc mounts, TOC and READ(6) passed");
 }

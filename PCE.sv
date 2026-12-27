@@ -7,7 +7,7 @@ module emu (
         "PCE;;",
         "F0,PCE,HuCard or System Card;",
         "F1,SGX,SuperGrafx;",
-        "S0,ISO,Data disc;",
+        "S0,ISOPCD,CD-ROM;",
         "O1,Console,Japan,USA;",
         "O2,SuperGrafx,Auto,Force;",
         "R0,Reset;",
@@ -41,7 +41,6 @@ module emu (
     wire sd_rd, sd_ack, sd_wr;
     wire [12:0] sd_addr;
     wire [15:0] sd_data;
-    assign sd_blk_cnt[0] = 0;
     assign sd_buff_din[0] = 0;
 
     hps_io #(.CONF_STR(CONF_STR), .WIDE(1)) host (
@@ -74,6 +73,10 @@ module emu (
     wire [1:0] selected_mode = {sgx || status[2], status[1]};
     logic [1:0] mode;
     logic [20:0] sectors;
+    logic mixed;
+    // A PCD mount has a one-block directory followed by 4096-byte slots.
+    // Raw ISO sizes are always divisible by 2048.
+    wire pcd_size = img_size[63:33] == 0 && img_size[11:0] == 12'd512;
     logic [11:0] clear_addr;
     always_ff @(posedge clk) begin
         if (hard_reset) begin
@@ -81,6 +84,7 @@ module emu (
             sgx <= 0;
             mode <= 0;
             sectors <= 0;
+            mixed <= 0;
             clear_addr <= 0;
         end else begin
             tick <= !tick;
@@ -92,10 +96,14 @@ module emu (
             // Retain a disc mounted before the first System Card. Detach
             // the old one when replacing that card so its RAM cannot mask
             // the high ROM banks of the next cartridge.
-            if (img_mounted)
-                sectors <= img_size[63:32] == 0 && img_size[10:0] == 0 ? img_size[31:11] : 0;
-            else if (download && loaded)
+            if (img_mounted) begin
+                mixed <= pcd_size;
+                sectors <= pcd_size ? img_size[32:12] :
+                    (img_size[63:32] == 0 && img_size[10:0] == 0 ? img_size[31:11] : 0);
+            end else if (download && loaded) begin
                 sectors <= 0;
+                mixed <= 0;
+            end
         end
     end
     wire reset = hard_reset || buttons[1] || status[0] || !loaded || download ||
@@ -104,19 +112,19 @@ module emu (
     wire [20:0] toc_lba, lba;
     wire [6:0] toc_track;
     wire [7:0] sector_data;
-    wire toc_we, request, audio_sector, sector_ready, sector_valid;
-    pce_iso disc (
-        .clk, .hard_reset, .reset, .sectors, .toc_we, .toc_track, .toc_lba,
+    wire mounted, toc_data, toc_we, request, audio_sector, sector_ready, sector_valid;
+    pce_sd_disc disc (
+        .clk, .hard_reset, .reset, .sectors, .mixed, .mounted, .toc_data, .toc_we, .toc_track, .toc_lba,
         .request, .audio_sector, .lba, .sector_data, .sector_valid, .sector_ready,
-        .sd_lba(sd_lba[0]), .sd_rd, .sd_ack, .sd_wr, .sd_addr(sd_addr[7:0]), .sd_data
+        .sd_lba(sd_lba[0]), .sd_blk_cnt(sd_blk_cnt[0]), .sd_rd, .sd_ack, .sd_wr, .sd_addr, .sd_data
     );
 
     wire [8:0] grb;
     pce_console #(.SINGLE_READ_VRAM(1'b1)) machine (
-        .clk, .reset, .ce(tick), .sgx(mode[1]), .cd(sectors != 0),
+        .clk, .reset, .ce(tick && mounted), .sgx(mode[1]), .cd(sectors != 0),
         .usa(mode[0]), .pad, .rom_addr, .rom_data, .rom_size, .rom_req, .rom_ready,
         .save_addr(clear_addr[10:0]), .save_we(!clear_addr[11]), .save_in(8'd0),
-        .save_out(), .save_written(), .toc_we, .toc_data(1'b1), .toc_track, .toc_lba,
+        .save_out(), .save_written(), .toc_we, .toc_data, .toc_track, .toc_lba,
         .request, .audio_sector, .lba, .sector_data, .sector_valid, .sector_ready,
         .pixel_ce(CE_PIXEL), .hsync(VGA_HS), .vsync(VGA_VS), .de(VGA_DE),
         .grb, .audio_l(AUDIO_L), .audio_r(AUDIO_R)

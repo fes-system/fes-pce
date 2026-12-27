@@ -13,7 +13,7 @@ SCRIPTS := $(MISTEROSS)/scripts
 RTL := $(shell awk '$$3 == "SYSTEMVERILOG_FILE" {print $$4}' $(PORT)/files.qip)
 
 .PHONY: test check-fes diagnostic shell-test
-test: diagnostic shell-test
+test: diagnostic shell-test disc-test
 
 ifeq ($(wildcard $(SHELL_DIR)/build.py),)
 $(error Set FES_DIR to the root of a FES checkout as described in README.md)
@@ -43,3 +43,11 @@ shell-test: check-fes $(OUT)/backup.pce
 	    -Wno-PINMISSING -I"$(SHELL_DIR)" -CFLAGS "-I$(CORE)/sim" sim/shell.vlt sim/shell_top.sv \
 	    $(addprefix $(PORT)/,$(RTL)) "$(SHELL_DIR)/sys/hps_io.sv" "$(CURDIR)/sim/shell_test.cpp"
 	"$(OUT)/shell/Vshell_top" "$(OUT)/backup.pce"
+
+.PHONY: disc-test
+disc-test: | $(OUT)
+	mkdir -p "$(OUT)/disc"
+	cp "$(OUT)/OWNER" "$(OUT)/disc/"
+	$(VERILATOR) --cc --exe --build -j $(JOBS) --Mdir "$(OUT)/disc" --top-module pce_sd_disc \
+	    -Wall "$(PORT)/rtl/pce_sd_disc.sv" "$(CURDIR)/sim/disc_test.cpp"
+	"$(OUT)/disc/Vpce_sd_disc"
