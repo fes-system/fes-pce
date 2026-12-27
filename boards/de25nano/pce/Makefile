@@ -2,17 +2,17 @@
 # The FES checkout is read-only. Only the board tests use it.
 BUILD ?= .build
 OUT := $(abspath $(BUILD))
-PORT := $(OUT)/port
-CORE := $(abspath ../../../cores/fes-pce)
+PORT := $(abspath ../../..)
+CORE := $(PORT)/cores/fes-pce
 VERILATOR ?= verilator
 JOBS ?= 2
 MISTEROSS := $(abspath $(FES_DIR))/sources/misteross
 SHELL_DIR := $(MISTEROSS)/boards/de25nano/mister_shell
 SCRIPTS := $(MISTEROSS)/scripts
 # Select exactly the portable files in the QIP for staging and simulation.
-RTL := $(shell awk '$$3 == "SYSTEMVERILOG_FILE" && $$4 ~ /^rtl\// {print $$4}' files.qip)
+RTL := $(shell awk '$$3 == "SYSTEMVERILOG_FILE" {print $$4}' $(PORT)/files.qip)
 
-.PHONY: test stage check-fes diagnostic shell-test
+.PHONY: test check-fes diagnostic shell-test
 test: diagnostic shell-test
 
 ifeq ($(wildcard $(SHELL_DIR)/build.py),)
@@ -23,18 +23,7 @@ $(OUT):
 	mkdir -p "$@"
 	printf 'owner: %s / PC Engine DE25\npurpose: staged port and simulations\nwhen: checks complete\n' "$$USER" > "$@/OWNER"
 
-# Keep the QIP and the audited paths identical to the original port. Missing
-# sources must never be satisfied by leftovers from an earlier checkout.
-stage: | $(OUT)
-	mkdir -p "$(PORT)/rtl/pll" "$(PORT)/fes"
-	cp "$(OUT)/OWNER" "$(PORT)/"
-	cp PCE.sv files.qip "$(CORE)/COPYING" "$(PORT)/"
-	cp fes/licenses.json "$(PORT)/fes/"
-	cp rtl/pll.v "$(PORT)/rtl/"
-	cp rtl/pll/pll_0002.v "$(PORT)/rtl/pll/"
-	cp $(addprefix $(CORE)/,$(RTL)) "$(PORT)/rtl/"
-
-check-fes: stage
+check-fes:
 	python3 -B "$(SCRIPTS)/port_licenses.py" check --tree "$(PORT)" --project PCE
 	python3 -B "$(SHELL_DIR)/build.py" check --port "$(PORT)"
 	python3 -B "$(SHELL_DIR)/build.py" plan --port "$(PORT)"
@@ -52,5 +41,5 @@ shell-test: check-fes $(OUT)/backup.pce
 	cp "$(OUT)/OWNER" "$(OUT)/shell/"
 	$(VERILATOR) --cc --exe --build -j $(JOBS) --Mdir "$(OUT)/shell" --top-module shell_top \
 	    -Wno-PINMISSING -I"$(SHELL_DIR)" -CFLAGS "-I$(CORE)/sim" sim/shell.vlt sim/shell_top.sv \
-	    "$(PORT)/PCE.sv" $(addprefix $(PORT)/,$(RTL)) "$(SHELL_DIR)/sys/hps_io.sv" "$(CURDIR)/sim/shell_test.cpp"
+	    $(addprefix $(PORT)/,$(RTL)) "$(SHELL_DIR)/sys/hps_io.sv" "$(CURDIR)/sim/shell_test.cpp"
 	"$(OUT)/shell/Vshell_top" "$(OUT)/backup.pce"

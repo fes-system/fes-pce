@@ -2,7 +2,11 @@
 
 # PC Engine, TurboGrafx-16, SuperGrafx and CD
 
-[![PC Engine CI](https://github.com/fes-system/fes-pce/actions/workflows/ci.yml/badge.svg)](https://github.com/fes-system/fes-pce/actions/workflows/ci.yml)
+[![PC Engine CI](https://github.com/fes-system/fes-pce/actions/workflows/ci.yml/badge.svg?branch=fes)](https://github.com/fes-system/fes-pce/actions/workflows/ci.yml)
+
+This `fes` branch packages the [portable core on main](https://github.com/fes-system/fes-pce/tree/main)
+for the FES DE25 shell as **mister.fes-pce**. See the [adapter guide](boards/de25nano/pce/README.md)
+for cartridge loading, tests and packaging.
 
 This repository contains a portable SystemVerilog console and its component
 chips. The CPU, video, audio, cartridge and CD tests generate their own inputs.
@@ -22,7 +26,7 @@ Install GNU Make, a C++17 compiler, Python 3, Verilator 5 and Yosys with ABC.
 On Debian trixie the packages are `make g++ python3 verilator yosys`.
 
 ```sh
-git clone https://github.com/fes-system/fes-pce.git
+git clone -b fes https://github.com/fes-system/fes-pce.git
 cd fes-pce
 make -C cores/fes-pce test synth
 ```

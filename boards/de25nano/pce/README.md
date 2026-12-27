@@ -2,7 +2,7 @@
 
 # Optional DE25 adapter
 
-The [DE25 adapter](PCE.sv) accepts a HuCard or System Card in slot 0 and
+The [DE25 adapter](../../../PCE.sv) accepts a HuCard or System Card in slot 0 and
 SuperGrafx in slot 1. It uses the shell's HPS DDR window and a one-track
 ISO slot. Load the card first and then mount the ISO. Replacing a loaded
 card detaches the old disc. A region or SuperGrafx mode change resets the
@@ -18,7 +18,7 @@ into the console clock domain.
 The combined build uses GPLv3. These tests need the portable tools, Python 3.11+, cc65
 and a checkout of [FES](https://github.com/fes-system/fes) for the shared
 shell, licence checker and HuCard diagnostic. CI uses FES commit
-`28baa00ec944e3856672e487d97d26d8e49cf982`. From the root of fes-pce,
+`44dada4b0f50a396f388d9e98b50dae63db03bf0`. From the root of fes-pce,
 with that checkout next to it, run
 
 ```sh
@@ -26,33 +26,43 @@ export FES_DIR="$PWD/../fes"
 make -C boards/de25nano/pce test
 ```
 
-The Makefile stages the [portable RTL](../../../cores/fes-pce) with this
-board's files under `.build/port`. The FES checkout stays unchanged.
+For a cartridge launch, give FogCast a headerless `.pce` image or a
+`.sgx` image for SuperGrafx. The shell reads the file name extension to
+choose the slot. The pad maps A and B to I and II, Select to Select,
+and Start to Run. No game or System Card is distributed with this port.
+The package advertises cartridge support only. Save export and CD
+launch through the FES library remain open.
+
 Select individual checks by replacing `test` with one of these targets.
 
 | Target | What it verifies |
 | --- | --- |
-| `check-fes` | Checks the [licence record](fes/licenses.json), shell interface and PLL plan against the staged QIP. |
+| `check-fes` | Checks the [licence record](../../../fes/licenses.json), shell interface and PLL plan against the root QIP. |
 | `diagnostic` | Assembles the FES HuCard diagnostic, then checks RGB, stereo and backup RAM across a soft reset in the console simulation. |
 | `shell-test` | Runs `check-fes` and drives the real `hps_io` with a simulated DDR port and clock. The test loads a cartridge, switches to a synthetic SuperGrafx System Card, mounts a single-track ISO and checks the guest's readback of four blocks. |
 
-When the list of synthesis sources changes, update [files.qip](files.qip),
-regenerate and review the licence record. Keep `FES_DIR` set and run from
-the root of fes-pce.
+## Package the checked sources
+
+On the `fes` branch, [files.qip](../../../files.qip) selects the original
+RTL directly. After changing its sources, regenerate the record from the
+root of fes-pce and review the diff before committing it.
 
 ```sh
-cd boards/de25nano/pce
-make stage
-python3 "$FES_DIR/sources/misteross/scripts/port_licenses.py" scan --tree .build/port --project PCE
-cp .build/port/fes/licenses.json fes/licenses.json
-make check-fes
+python3 "$FES_DIR/sources/misteross/scripts/port_licenses.py" scan --tree . --project PCE
+make -C boards/de25nano/pce check-fes
 ```
 
-## Diagnostic FPGA build
+Check a published `fes` commit with the [standard DE25 port producer](https://github.com/fes-system/fes/blob/main/docs/mister-ports.md).
+Set `FES_CACHE_ROOT` to an absolute path for the checkout cache.
 
-For an experimental fit, use the [DE25 shell workflow](https://github.com/fes-system/fes/blob/28baa00ec944e3856672e487d97d26d8e49cf982/sources/misteross/boards/de25nano/mister_shell/README.md#building)
-from a clean FES checkout with Quartus Pro 26.3. Pass the absolute path of
-the checked `.build/port` to `--port` and use `--core-id mister.pce`.
+```sh
+python3 "$FES_DIR/sources/misteross/boards/de25nano/producers/build_mister_port_package.py" \
+  --port-core-id mister.fes-pce --port-repo https://github.com/fes-system/fes-pce \
+  --port-commit "$(git rev-parse HEAD)" --check-only
+```
+
+A full package build runs the producer without `--check-only` through a
+Quartus Pro 26.3 lease with the DE25 vendor archive. The producer checks
+the shell and [port findings](../../../fes/signoff.toml) and timing.
 The [PLL model](sim/shell_top.sv) belongs only to simulation.
-This path produces a diagnostic candidate. Timing closure, sealing, save
-export, mixed-mode discs and kit validation are still open.
+Hardware acceptance is specific to the resulting package.

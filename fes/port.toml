@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+version = 1
+core_id = "mister.fes-pce"
+project = "PCE"
+system = "pce"
+family_id = "pce"
+label = "PC Engine"
+description = "PC Engine, TurboGrafx-16 and SuperGrafx HuCards on DE25. Load a headerless .pce or .sgx cartridge."
+core_class = "console"
+standing = "experimental"
+upstream_repo = "https://github.com/fes-system/fes-pce"
+mirror_branch = "main"
+interfaces = [{ id = "fes.mister-shell", major = 1, minor = 12 }]
+
+[media_profile]
+extensions = [".pce", ".sgx"]
+requires_media = true
+supports_saves = false
+
+[presentation]
+family_label = "PC Engine"

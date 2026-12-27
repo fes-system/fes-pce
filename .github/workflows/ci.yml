@@ -4,7 +4,7 @@ name: PC Engine CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [fes]
 
 permissions:
   contents: read
@@ -49,7 +49,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: fes-system/fes
-          ref: 28baa00ec944e3856672e487d97d26d8e49cf982
+          ref: 44dada4b0f50a396f388d9e98b50dae63db03bf0
           persist-credentials: false
           path: platform
           sparse-checkout: |

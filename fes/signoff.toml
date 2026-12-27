@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+version = 1
+
+# Only the placement advisory is addressed here. The board independently
+# checks setup, hold, pulse widths, CDC and reset synchronizers.
+[[basis]]
+rule = "TMC-20602"
+name = "console-synchronous-registers"
+match = { 0 = '<emu>machine\|(?:(?:cpu|psg|drive|drive\|decoder|video|video\|first|video\|second)\|)?[A-Za-z0-9_.$:~\[\]-]+' }
+qualifier = """The CPU, VDCs, colour and priority logic, CD controller, ADPCM and PSG all use the same rising edge of clk. CPU speed, pixel dividers and PSG clocks are enables. Many register endpoints share the master tick, decoded selection and reset. Endpoint tension suggests placement changes whose need is determined by the routed setup and hold checks. It does not justify a multicycle or false path."""
+
+[[basis]]
+rule = "TMC-20602"
+name = "cartridge-cache-and-console-enables"
+match = { 0 = '<emu>(?:(?:cart|disc)\|[A-Za-z0-9_.$:~\[\]-]+|(?:tick|sgx|mode|clear_addr|reset_sync|sectors|host\|(?:status|cfg|ioctl_download|ioctl_index|ioctl_wr))(?:\[\d+\])?(?:~DUPLICATE|~_Duplicate(?:_?\d+)?)?)' }
+qualifier = """The cartridge cache, ISO byte stream and console enable registers are in the single 42.954545 MHz domain. Download, reset and mode changes inhibit CPU transactions and invalidate many cache entries together. Fanout and placement vary by seed. The memory port crosses to the board in the shell's separately reviewed DDRAM queues. This entry covers only the core-side placement advisory."""
