@@ -41,12 +41,6 @@
       "basis": "header",
       "copyright": [],
       "license": "GPL-2.0-or-later",
-      "path": "cores/fes-pce/rtl/pce_iso.sv"
-    },
-    {
-      "basis": "header",
-      "copyright": [],
-      "license": "GPL-2.0-or-later",
       "path": "cores/fes-pce/rtl/pce_psg.sv"
     },
     {
@@ -60,6 +54,12 @@
       "copyright": [],
       "license": "GPL-2.0-or-later",
       "path": "cores/fes-pce/rtl/pce_video.sv"
+    },
+    {
+      "basis": "header",
+      "copyright": [],
+      "license": "GPL-2.0-or-later",
+      "path": "rtl/pce_sd_disc.sv"
     },
     {
       "basis": "header",
