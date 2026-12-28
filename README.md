@@ -56,8 +56,14 @@ The DE25 port runs headerless PC Engine and TurboGrafx-16 HuCards
 (`.pce`) and SuperGrafx cartridges (`.sgx`). For US cartridges select
 **Console** then **USA**. The [CD adapter](boards/de25nano/pce/README.md#launch-a-cd)
 uses a separate PC Engine CD library and a user-supplied System Card.
-Support is experimental. The simulation tests use generated data and do
-not establish commercial game compatibility. The [portable ISO bridge](cores/fes-pce/rtl/pce_iso.sv)
+The DE25 Linux port supports cartridge and CD play. The DE25 tests covered
+a SuperGrafx cartridge with directional input and firing, ISO gameplay,
+mixed CUE/BIN and CHD audio, and two commercial CDs. One commercial CD
+reached the city controls and the other reached its title screen. Game
+compatibility varies. Backup RAM lasts until the next download and has no
+save export.
+
+The [portable ISO bridge](cores/fes-pce/rtl/pce_iso.sv)
 remains independent of the DE25 transport.
 
 The initial RTL comes from the [original FES development branch at
