@@ -61,6 +61,31 @@ struct Console {
     }
 };
 
+static void video_status_read() {
+    // Stay at reset speed with interrupts masked. The read that observes
+    // the comparison must return its old bit and acknowledge it once.
+    Bytes code = {
+        0x78,                          // SEI
+        0xa9,0xff,0x53,1,             // map I/O
+        0xa9,0xf7,0x53,2,             // map backup RAM
+        0xa9,0x80,0x8d,7,0x18,        // unlock backup RAM
+        0x03,5,0x13,4,0x23,0,          // CR: raster only
+        0x03,6,0x13,64,0x23,0,         // RCR: first row
+        0xad,0,0,0x29,4,0xf0,0xf9,    // poll status until RC
+        0x8d,0,0x20,                   // save the sample
+        0xad,0,0,0x8d,1,0x20,         // save the next read
+        0x80,0xfe
+    };
+    code.resize(8192,0xff);
+    code[8190] = 0;
+    code[8191] = 0xe0;
+    Console c(code);
+    for (unsigned i = 0; i < 2*262*1365 && c.writes < 2; i++)
+        c.step();
+    check(c.writes == 2, "slow VDC poll timed out");
+    check(c.saved(0) == 4 && c.saved(1) == 0, "slow VDC status read and clear");
+}
+
 static void cartridge_banks() {
     // Each 8 KiB page is tagged with its index. Run in bank zero, sample
     // both sides of the split and report the mapped tags through backup RAM.
@@ -162,6 +187,7 @@ static void hucard(const char *path) {
 }
 
 int main(int argc, char **argv) {
+    video_status_read();
     cartridge_banks();
     disc_boot();
     if (argc > 1) hucard(argv[1]);
