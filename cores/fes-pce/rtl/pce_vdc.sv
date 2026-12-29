@@ -71,11 +71,9 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     logic [8:0] sampled_height;
     logic [7:0] sampled_delay, sampled_end;
     logic [4:0] sampled_sync;
-    // The dot counter advances on the pixel edge. In two-clock
-    // mode the first character boundary after sync is dot 1; the
-    // next one loads HDS. Keep the compare and pixel clocks distinct.
-    wire fast_dot = last_phase == 1;
-    wire [9:0] restart_dot = last_phase == 2 ? 10'd16 : fast_dot ? 10'd9 : 10'd8;
+    // Restart at a character boundary. A three-clock line leaves
+    // seven dots over and therefore needs another character of sync.
+    wire [9:0] restart_dot = last_phase == 2 ? 10'd16 : 10'd8;
     wire restart = dot == restart_dot;
     wire boundary = subdot == 7 && dot != 0;
     wire change_part = boundary && chars_left == 0;
@@ -120,11 +118,10 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             sampled_width <= 0;
             forced_blank <= 0;
         end else if (draw) begin
-            if (dot == 0) subdot <= fast_dot ? 3'd7 : 3'd0;
-            else subdot <= subdot + 1'b1;
-            // At the fastest dot rate the display-start latch is
-            // already closed by the external horizontal sync.
-            if (last_phase != 1 || dot > restart_dot)
+            subdot <= dot == 0 ? 0 : subdot + 1'b1;
+            // The fast path loads the HDS sample from the preceding dot.
+            // Keep sampling through sync up to that setup edge.
+            if (!restart)
                 sampled_start <= hds;
             sampled_width <= hdw;
             if (subdot == 6) sampled_end_char <= hde;
@@ -180,7 +177,10 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             // display starts the same delay as a normal width end.
             match <= 0;
             if (finish_width)
-                compare_delay <= 16;
+                // In two-clock mode the control and pixel edges are
+                // one master clock apart. The registered comparison
+                // reaches the next pixel edge at the fastest rate.
+                compare_delay <= last_phase == 1 ? 5'd17 : 5'd16;
             else if (start_width && compare_delay != 1)
                 compare_delay <= 0;
             else if (compare_delay != 0) begin
