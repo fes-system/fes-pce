@@ -241,6 +241,44 @@ void bus_and_dma() {
         require(v.peek(0x3008-i) == 0x9900+i, "decreasing destination");
 }
 
+// Sweep a CPU write across one whole VRAM copy word. A write that
+// loses arbitration leaves the sequence intact. A successful write
+// redirects the next read, without skipping or duplicating a word.
+void copy_arbitration() {
+    for (unsigned mode : {0u, 3u}) {
+        Video v;
+        v.reg(9, mode);
+        v.run(252 * line_ticks);
+        v.seek(0x5000);
+        for (unsigned i = 0; i < 256; ++i)
+            v.word(0xa500 + i);
+        const unsigned period = mode ? 32 : 16;
+        unsigned lost = 0;
+        for (unsigned pos = 0; pos < period; ++pos) {
+            v.reg(16, 0x5000);
+            v.reg(17, 0x6000);
+            v.reg(18, 31);
+            v.write(0, 16);
+            v.run(8 * period + pos);
+            v.dut.ce = 1;
+            v.write(2, 0x80);
+            v.dut.ce = 0;
+            // Keep the next start at the same phase of the VRAM bus.
+            v.run(line_ticks - 8 * period - pos - 1);
+            unsigned split = 0;
+            while (split < 32 && v.peek(0x6000 + split) == 0xa500 + split)
+                ++split;
+            if (split == 32)
+                ++lost;
+            for (unsigned i = split; i < 32; ++i)
+                require(v.peek(0x6000 + i) == 0xa580 + i - split,
+                        "redirected DMA source lost or repeated a word");
+        }
+        std::printf("DMA mode %u lost %u of %u writes\n", mode, lost, period);
+        require(lost == period / 2 - 5, "DMA source write window");
+    }
+}
+
 void active_bus() {
     Video v;
     v.write(0x400, 2); // two master ticks per dot
@@ -529,6 +567,7 @@ void supergrafx() {
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     bus_and_dma();
+    copy_arbitration();
     active_bus();
     raster_width();
     backgrounds();

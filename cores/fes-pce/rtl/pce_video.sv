@@ -110,13 +110,13 @@ module pce_video #(parameter bit SINGLE_READ_VRAM = 0) (
     assign stall = !addr[10] && ((device == 0 && stall1) || (device == 2 && stall2));
     logic [9:0] xpos1, xpos2;
     pce_vdc #(.SINGLE_READ_VRAM(SINGLE_READ_VRAM)) first (
-        .clk, .reset, .ce, .draw, .start_line, .end_line, .last_line, .dot, .line, .last_phase,
+        .clk, .reset, .ce, .draw, .start_line, .end_line, .last_line, .dot, .line, .phase, .last_phase,
         .sel(sel && !addr[10] && device == 0), .we, .addr(addr[1:0]),
         .wdata, .rdata(data1), .irq(irq1), .stall(stall1), .color(color1), .active(active1),
         .xpos(xpos1)
     );
     pce_vdc #(.SINGLE_READ_VRAM(SINGLE_READ_VRAM)) second (
-        .clk, .reset, .ce, .draw, .start_line, .end_line, .last_line, .dot, .line, .last_phase,
+        .clk, .reset, .ce, .draw, .start_line, .end_line, .last_line, .dot, .line, .phase, .last_phase,
         .sel(sel && !addr[10] && device == 2), .we, .addr(addr[1:0]),
         .wdata, .rdata(data2), .irq(irq2), .stall(stall2), .color(color2), .active(active2),
         .xpos(xpos2)
