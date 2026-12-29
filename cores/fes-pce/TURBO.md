@@ -106,12 +106,54 @@ Port `284a274` ran package `a45811c7f5df31e6820766f3ce5d0b7b7601e6b497531ffd6c6e
 | video/vram.pce | 0/20 | 17/20 | 14, 15, 19 |
 | Total | 114/256 | 235/256 | |
 
+## Fast raster and CD controller
+
+Portable `1ba8667` passed **256/256** in the queued Verilator run
+on all 14 scored cartridges. Sprite collision timing, group 17 of
+the sprite ROM, passed along with the 512-dot display latch and SATB
+transfer checks. DE25 port `52fb785` contains the same portable tree.
+
+| ROM | Simulation | DE25 |
+|---|---:|---:|
+| cpu/bus.pce | 15/15 | Pending |
+| cpu/cpu.pce | 22/22 | Pending |
+| cpu/interrupts.pce | 22/22 | Pending |
+| cpu/timer.pce | 20/20 | Pending |
+| supergrafx/dual.sgx | 18/18 | Pending |
+| supergrafx/vpc.sgx | 12/12 | Pending |
+| video/dma.pce | 22/22 | Pending |
+| video/geometry.pce | 20/20 | Pending |
+| video/raster.pce | 14/14 | Pending |
+| video/satb.pce | 18/18 | Pending |
+| video/sprites.pce | 22/22 | Pending |
+| video/vce.pce | 16/16 | Pending |
+| video/vdc.pce | 15/15 | Pending |
+| video/vram.pce | 20/20 | Pending |
+| Total | 256/256 | Pending |
+
+### CD diagnostic
+
+The locally supplied test disc and Japanese System Card 3.0 ran in
+console simulation using a multi-track table and raw sectors. Each
+number below is a one-based CD group. The result reader recorded
+all 55 entries and separated the optional hardware checks.
+
+| Result | Simulation | Groups |
+|---|---:|---|
+| Pass | 37 | 1–24, 26–31, 35–38, 41, 51–52 |
+| Fail | 15 | 25, 32–34, 39–40, 42–43, 47–50, 53–55 |
+| Arcade Card absent | 3 | 44–46 |
+
+The DE25 ISO adapter exposes one data track. Raw-sector simulation and
+kit results therefore have different media coverage. The CD score and
+three visual cartridges are separate from the 256 cartridge groups.
+
 ## VDC arbitration
 
 Portable `5650d2f` ran the 14 scored cartridges with the queued
 `make turbo` target. The diagnostic run preceding the DESR write-enable fix
 measured 585 CPU cycles in sprite group 17, check 6
-against 579 expected at the fastest dot clock. The suite still fails.
+against 579 expected at the fastest dot clock. That group failed on this earlier revision.
 
 DE25 port `34bdfe9` on FES `5f6eb89` ran package
 `9e554b6f9ef45402cba82a4f73c5309676adaa39f00803e8acb7071a438be92d`.
