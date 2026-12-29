@@ -98,4 +98,5 @@ A full package build runs the producer without `--check-only` through a
 Quartus Pro 26.3 lease with the DE25 vendor archive. The producer checks
 the shell and [port findings](../../../fes/signoff.toml) and timing.
 The [PLL model](sim/shell_top.sv) belongs only to simulation.
-Hardware acceptance is specific to the resulting package.
+Hardware acceptance is specific to the resulting package. The [kit results](../../../fes/tested.toml)
+apply only to the listed package.

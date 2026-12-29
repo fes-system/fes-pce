@@ -2,19 +2,20 @@
 // HuC6270-compatible display controller. Both ports of VRAM are synchronous.
 // Port A serves the CPU and DMA, port B fetches tiles and sprite patterns.
 module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
-    input  logic clk, reset, ce, draw, start_line, end_line,
+    input  logic clk, reset, ce, draw, start_line, end_line, last_line,
+    input  logic [1:0] last_phase,
     input  logic [9:0] dot,
     input  logic [8:0] line,
     input  logic sel, we,
     input  logic [1:0] addr,
     input  logic [7:0] wdata,
     output logic [7:0] rdata,
-    output logic irq, active,
+    output logic irq, active, stall,
     output logic [8:0] color,
     output logic [9:0] xpos
 );
     localparam logic [4:0] MAWR=0, MARR=1, VWR=2, CR=5, RCR=6, BXR=7,
-        BYR=8, MWR=9, HSR=10, HDR=11, VSR=12, VDR=13, DCR=15,
+        BYR=8, MWR=9, HSR=10, HDR=11, VSR=12, VDR=13, VCR=14, DCR=15,
         SOUR=16, DESR=17, LENR=18, SATB=19;
     logic [4:0] index;
     logic [15:0] maw, mar;
@@ -28,7 +29,8 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     logic [3:0] plane_mask;
     logic [4:0] hsw, vsw;
     logic [6:0] hds, hdw;
-    logic [7:0] vds;
+    logic [7:0] vds, vcr;
+    logic [6:0] hde;
     logic [8:0] vdw;
     logic [4:0] dma_ctrl;
     logic [15:0] source, dest, length;
@@ -44,41 +46,266 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
         endcase
     end
 
-    // The VCE supplies external sync. HDS/HDW count groups of eight dots,
-    // VDS/VDW count individual scanlines. The counter starts at 64 for RCR.
-    wire [10:0] left = {({1'b0,hds} + {3'd0,hsw} + 8'd2),3'b0};
-    wire [8:0] top = {1'b0,vds} + {4'd0,vsw} + 9'd3;
+    // External sync fixes the delay origin. A pixel leaves the
+    // display pipeline 31 dots after the display-width latch.
+    wire [10:0] left = {1'b0,hds,3'b0} + (last_phase == 2 ? 11'd56 : 11'd48);
+    wire [8:0] top = {1'b0,vds} + {4'd0,vsw} + 9'd2;
     wire [8:0] ypos = line - top;
     wire in_frame = line >= top && ypos <= vdw;
     assign xpos = dot - left[9:0];
     assign active = in_frame && {1'b0,dot} >= left && xpos[9:3] <= hdw;
-    wire vblank = start_line && line > top && ypos == vdw + 1'b1;
-    wire raster = start_line && line >= top &&
-                  ({1'b0,ypos} + 10'd64 == compare_line);
+    // The VDC counts characters independently of the VCE scanline.
+    // External sync realigns its character clock, even mid-display.
+    typedef enum logic [1:0] {H_DELAY, H_DISPLAY, H_END, H_SYNC} hpart_t;
+    typedef enum logic [1:0] {V_SYNC, V_DELAY, V_DISPLAY, V_END} vpart_t;
+    hpart_t horizontal;
+    vpart_t vertical;
+    logic [2:0] subdot;
+    logic [6:0] chars_left;
+    logic [8:0] rows_left;
+    logic [9:0] raster_row;
+    logic [4:0] compare_delay;
+    logic [2:0] blank_delay;
+    logic match, new_frame, restart_ready, forced_blank;
+    logic [6:0] sampled_end_char, sampled_start, sampled_width;
+    logic [9:0] sampled_compare;
+    logic [8:0] sampled_height;
+    logic [7:0] sampled_delay, sampled_end;
+    logic [4:0] sampled_sync;
+    wire [9:0] restart_dot = last_phase == 2 ? 10'd16 : last_phase == 1 ? 10'd7 :
+                              10'd8;
+    wire restart = dot == restart_dot;
+    wire boundary = subdot == 7 && dot != 0;
+    wire change_part = boundary && chars_left == 0;
+    wire start_width = !restart && change_part && horizontal == H_DELAY;
+    wire finish_width = horizontal == H_DISPLAY && (restart || change_part);
+    wire [9:0] next_raster = restart_ready ?
+                             10'd64 : raster_row + 1'b1;
+    wire raster = match && draw;
+    wire vblank = draw && blank_delay == 1;
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            horizontal <= H_SYNC;
+            vertical <= V_SYNC;
+            chars_left <= 0;
+            rows_left <= 0;
+            subdot <= 0;
+            raster_row <= 0;
+            compare_delay <= 0;
+            blank_delay <= 0;
+            new_frame <= 1;
+            match <= 0;
+            restart_ready <= 0;
+            sampled_compare <= 0;
+            sampled_height <= 0;
+            sampled_delay <= 0;
+            sampled_sync <= 0;
+            sampled_end <= 0;
+            sampled_end_char <= 0;
+            sampled_start <= 0;
+            sampled_width <= 0;
+            forced_blank <= 0;
+        end else if (draw) begin
+            subdot <= dot == 0 ? 0 : subdot + 1'b1;
+            // At the fastest dot rate the display-start latch is
+            // already closed by the external horizontal sync.
+            if (last_phase != 1 || dot > restart_dot)
+                sampled_start <= hds;
+            sampled_width <= hdw;
+            if (subdot == 6) sampled_end_char <= hde;
+            if (restart) begin
+                horizontal <= H_DELAY;
+                chars_left <= last_phase == 1 ? sampled_start : hds;
+            end else if (boundary) begin
+                if (chars_left != 0)
+                    chars_left <= chars_left - 1'b1;
+                else case (horizontal)
+                    H_DELAY: begin horizontal <= H_DISPLAY; chars_left <= last_phase == 1 ? sampled_width : hdw; end
+                    H_DISPLAY: begin horizontal <= H_END; chars_left <= sampled_end_char; end
+                    H_END: begin horizontal <= H_SYNC; chars_left <= {2'b0,hsw}; end
+                    H_SYNC: begin horizontal <= H_DELAY; chars_left <= last_phase == 1 ? sampled_start : hds; end
+                endcase
+            end
+
+            // Each width start advances one vertical unit. A short
+            // horizontal period can therefore count multiple rows.
+            if (dot == 0 && last_line) begin
+                new_frame <= 1;
+                forced_blank <= vertical == V_DISPLAY;
+                restart_ready <= 0;
+            end
+            if (horizontal == H_DELAY && chars_left == 0 && subdot == 6) begin
+                sampled_sync <= vsw;
+                sampled_delay <= vds;
+                sampled_height <= vdw;
+                sampled_end <= vcr;
+            end
+            if (blank_delay != 0) blank_delay <= blank_delay - 1'b1;
+            if (start_width) begin
+                if (new_frame) begin
+                    new_frame <= 0;
+                    vertical <= V_SYNC;
+                    rows_left <= {4'b0,sampled_sync};
+                end else if (rows_left != 0)
+                    rows_left <= rows_left - 1'b1;
+                else case (vertical)
+                    V_SYNC: begin vertical <= V_DELAY; rows_left <= {1'b0,sampled_delay}; end
+                    V_DELAY: begin vertical <= V_DISPLAY; rows_left <= sampled_height; end
+                    V_DISPLAY: begin vertical <= V_END; rows_left <= {1'b0,sampled_end}; end
+                    V_END: begin vertical <= V_SYNC; rows_left <= {4'b0,sampled_sync}; end
+                endcase
+                if ((!new_frame && vertical == V_END && rows_left == {1'b0,vcr}) ||
+                    (forced_blank && line == 0)) begin
+                    forced_blank <= 0;
+                    blank_delay <= 6;
+                end
+            end
+
+            // A new display cancels an unfinished comparison. A cut
+            // display starts the same delay as a normal width end.
+            match <= 0;
+            if (finish_width)
+                compare_delay <= 16;
+            else if (start_width && compare_delay != 1)
+                compare_delay <= 0;
+            else if (compare_delay != 0) begin
+                compare_delay <= compare_delay - 1'b1;
+                if (compare_delay == 2) sampled_compare <= compare_line;
+                if (compare_delay == 1) begin
+                    restart_ready <= vertical == V_DELAY && rows_left == 0;
+                    raster_row <= next_raster;
+                    match <= next_raster == sampled_compare;
+                end
+            end
+        end
+    end
 
     wire reg_lo = sel && we && addr == 2;
     wire reg_hi = sel && we && addr == 3;
     wire put = reg_hi && index == VWR;
     wire get = sel && !we && addr == 3 && index == VWR;
     wire prefetch = (reg_hi && index == MARR) || get;
-    wire [15:0] next_mar = get ? mar + stride : {wdata,mar[7:0]};
+    wire [15:0] next_mar = get ? mar : {wdata,mar[7:0]};
     wire acknowledge = sel && !we && addr == 0;
     wire dma_start = reg_hi && index == LENR;
     wire request_sat = reg_hi && index == SATB;
     logic dma_running, sat_pending, sat_running, store_phase;
     logic [7:0] sat_offset;
-    logic [1:0] sat_delay;
-    wire begin_sat = vblank && (sat_pending || dma_ctrl[4]);
-    wire dma_slot = draw && !put && !prefetch && !begin_sat &&
-                    (sat_running || (dma_running && (!in_frame || layers == 0)));
+    logic [4:0] sat_setup;
+    logic [14:0] sat_pointer;
+    logic [3:0] completion;
+    logic [2:0] copy_setup;
+    logic draining;
+    wire display_deadline = draw && compare_delay == 4 &&
+                            vertical == V_DELAY && rows_left == 0 && !burst;
+    wire [2:0] half_word = access_mode == 3 ? 4 : 2;
+    logic sat_completion;
+    logic [15:0] posted_data;
+    logic [14:0] posted_address;
+    logic posted;
+    // The CPU posts a VRAM request, then only another memory-port
+    // access waits for it. The status port can poll the request.
+    logic [1:0] access_mode, next_access_mode;
+    logic [1:0] sprite_mode, next_sprite_mode;
+    logic [8:0] sprite_dots;
+    logic queued, reading;
+    logic [3:0] work_left;
+    logic [2:0] release_delay;
+    logic burst, display_period;
+    always_ff @(posedge clk) begin
+        if (reset) display_period <= 0;
+        else if (start_width) display_period <= vertical == V_DISPLAY;
+    end
+    wire dma_bus;
+    wire watched_port = addr[1] && (we ? index <= VWR : index == VWR);
+    wire busy = queued || work_left != 0 || release_delay != 0;
+    assign stall = watched_port && busy;
+    wire [9:0] last_idle = last_phase == 3 ? 10'd6 :
+                           last_phase == 2 ? 10'd8 : 10'd3;
+    wire active_dot = dot < 2 || dot > last_idle;
+    wire background_bus = in_frame && !burst &&
+        ((horizontal == H_DISPLAY && (chars_left != hdw || subdot >= 2)) ||
+         (compare_delay != 0) || match);
+    wire cpu_slot = sprite_dots == 0 && (access_mode == 3 ? subdot[1:0] == 2 && !background_bus :
+                access_mode != 0 && background_bus ? subdot == 6 : !subdot[0]);
+
+    wire defer_write = ce && put && dma_bus;
+    wire drain_write = posted && draw && !dma_bus && active_dot && cpu_slot;
+    wire cpu_put = (put && !defer_write) || drain_write;
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            posted <= 0;
+            posted_data <= 0;
+            posted_address <= 0;
+        end else if (defer_write) begin
+            posted <= !maw[15];
+            posted_data <= {wdata,write_lo};
+            posted_address <= maw[14:0];
+        end else if (drain_write)
+            posted <= 0;
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            queued <= 0;
+            reading <= 0;
+            work_left <= 0;
+            release_delay <= 0;
+            burst <= 1;
+            access_mode <= 0;
+            sprite_mode <= 0;
+        end else if (ce) begin
+            // Layer enables and VM have different deadlines. The VDC
+            // keeps both bus allocations through the following display.
+            if (draw && horizontal == H_DELAY && chars_left == 0 &&
+                subdot == 5 && new_frame)
+                burst <= layers == 0;
+            if (draw && blank_delay == 2) begin
+                access_mode <= next_access_mode;
+                sprite_mode <= next_sprite_mode;
+            end
+            if (release_delay != 0)
+                release_delay <= release_delay - 1'b1;
+            if (draw && active_dot) begin
+                if (queued && cpu_slot && !dma_bus) begin
+                    queued <= 0;
+                    case (access_mode)
+                        0: work_left <= reading ? 4 : 3;
+                        3: work_left <= reading ? 9 : 7;
+                        default: work_left <= reading ? 5 : 3;
+                    endcase
+                end else if (work_left != 0) begin
+                    work_left <= work_left - 1'b1;
+                    if (work_left == 1) release_delay <= 5;
+                end
+            end
+            if (put || prefetch) begin
+                queued <= 1;
+                reading <= prefetch;
+            end
+        end
+    end
+
+    // SAT and VRAM DMA share a two-phase word cycle. SAT takes
+    // priority in blank and the pending copy then rereads its source.
+    wire enter_blank = start_width && ((!new_frame && vertical == V_END &&
+                       rows_left == {1'b0,vcr}) || (forced_blank && line == 0));
+    // The SAT request closes before the table address is sampled.
+    wire begin_sat = enter_blank && (sat_pending || dma_ctrl[4]);
+    assign dma_bus = sat_running || (dma_running && (burst || !display_period || enter_blank || draining));
+    wire half_slot = access_mode == 3 ? subdot[1:0] == 0 : !subdot[0];
+    wire dma_slot = draw && active_dot && half_slot && !begin_sat &&
+                    dma_bus && sat_setup == 0 && (sat_running || copy_setup == 0) && !cpu_put && !prefetch;
     wire dma_store = dma_slot && store_phase;
     wire sat_store = dma_store && sat_running;
     wire copy_store = dma_store && !sat_running;
     wire sat_done = sat_store && sat_offset == 255;
     wire copy_done = copy_store && length == 0;
-    // DS is raised four scanlines after the last active line. The first
-    // of those four is the vertical blank transition that starts SAT DMA.
-    wire sat_irq = start_line && sat_delay == 1 && !sat_running;
+    wire transfer_irq = draw && active_dot && completion == 1;
+    wire sat_irq = transfer_irq && sat_completion;
+    wire copy_irq = transfer_irq && !sat_completion;
 
     // CPU has priority. If a prefetch displaced the DMA's read result,
     // the sequencer retries that source before committing the destination.
@@ -86,14 +313,16 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     logic [15:0] a_data, b_data, read_buffer;
     logic cpu_result;
     wire [15:0] read_word = cpu_result ? a_data : read_buffer;
-    wire vram_write = (put && !maw[15]) || (copy_store && !dest[15]);
+    wire vram_write = (put && !defer_write && !maw[15]) || drain_write || (copy_store && !dest[15]);
     always_comb begin
-        if (put)
+        if (drain_write)
+            port_a = posted_address;
+        else if (put && !defer_write)
             port_a = maw[14:0];
         else if (prefetch)
             port_a = next_mar[14:0];
         else if (sat_running)
-            port_a = sat_base + {7'd0,sat_offset};
+            port_a = sat_pointer + {7'd0,sat_offset};
         else
             port_a = store_phase ? dest[14:0] : source[14:0];
     end
@@ -101,7 +330,8 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     logic [15:0] vram [0:32767];
     always_ff @(posedge clk)
         if (!reset && vram_write)
-            vram[port_a] <= put ? {wdata,write_lo} : a_data;
+            vram[port_a] <= drain_write ? posted_data :
+                            put && !defer_write ? {wdata,write_lo} : a_data;
 
     // In the single-read configuration, follow each ce with a clock
     // without ce or sel. When the two clients read together the CPU or
@@ -147,8 +377,7 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     end
     always_comb begin
         case (addr)
-            // The CPU port never waits for a slot, so BSY stays clear.
-            0: rdata = {2'b0,status};
+            0: rdata = {1'b0,busy,status};
             2: rdata = read_word[7:0];
             3: rdata = read_word[15:8];
             default: rdata = 8'hff;
@@ -160,6 +389,8 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             index <= 0;
             maw <= 0;
             mar <= 0;
+            next_access_mode <= 0;
+            next_sprite_mode <= 0;
             write_lo <= 0;
             step <= 0;
             layers <= 0;
@@ -175,6 +406,8 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             vsw <= 2;
             vds <= 15;
             vdw <= 223;
+            vcr <= 255;
+            hde <= 3;
             dma_ctrl <= 0;
             source <= 0;
             dest <= 0;
@@ -186,7 +419,7 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             if (put)
                 maw <= maw + stride;
             if (prefetch)
-                mar <= next_mar;
+                mar <= next_mar + stride;
             if (copy_store) begin
                 source <= dma_ctrl[2] ? source - 1'b1 : source + 1'b1;
                 dest <= dma_ctrl[3] ? dest - 1'b1 : dest + 1'b1;
@@ -205,6 +438,8 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
                     BXR: scroll_x[7:0] <= wdata;
                     BYR: scroll_y[7:0] <= wdata;
                     MWR: begin
+                        next_access_mode <= wdata[1:0];
+                        next_sprite_mode <= wdata[3:2];
                         map_size <= wdata[6:4];
                         plane_mask <= wdata[1:0] == 3 ?
                                       (wdata[7] ? 4'hc : 4'h3) : 4'hf;
@@ -213,6 +448,7 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
                     HDR: hdw <= wdata[6:0];
                     VSR: vsw <= wdata[4:0];
                     VDR: vdw[7:0] <= wdata;
+                    VCR: vcr <= wdata;
                     DCR: dma_ctrl <= wdata[4:0];
                     SOUR: source[7:0] <= wdata;
                     DESR: dest[7:0] <= wdata;
@@ -229,6 +465,7 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
                     BXR: scroll_x[9:8] <= wdata[1:0];
                     BYR: scroll_y[8] <= wdata[0];
                     HSR: hds <= wdata[6:0];
+                    HDR: hde <= wdata[6:0];
                     VSR: vds <= wdata;
                     VDR: vdw[8] <= wdata[0];
                     SOUR: source[15:8] <= wdata;
@@ -250,16 +487,43 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             sat_pending <= 0;
             sat_running <= 0;
             sat_offset <= 0;
-            sat_delay <= 0;
+            sat_setup <= 0;
+            sat_pointer <= 0;
+            completion <= 0;
+            sat_completion <= 0;
+            copy_setup <= 0;
+            draining <= 0;
         end else begin
             if (begin_sat)
-                sat_delay <= 3;
-            else if (start_line && (sat_delay > 1 || sat_irq))
-                sat_delay <= sat_delay - 1'b1;
-            if (copy_done)
+                sat_setup <= last_phase == 3 ? 10 : 8;
+            else if (draw && sat_setup != 0) begin
+                sat_setup <= sat_setup - 1'b1;
+                if (sat_setup == (last_phase == 3 ? 3 : 1)) sat_pointer <= sat_base;
+            end
+            if (sat_done || copy_done) begin
+                sat_completion <= sat_done;
+                completion <= access_mode == 3 ? 6 : 4;
+            end else if (draw && active_dot && completion != 0)
+                completion <= completion - 1'b1;
+            // No new word can start after E+16 of the last delay
+            // row. Complete an in-flight write, leaving the following
+            // addresses intact for a subsequent copy.
+            if (draw && active_dot && copy_setup != 0)
+                copy_setup <= copy_setup - 1'b1;
+            if ((enter_blank && dma_running) || (dma_start && !display_period))
+                copy_setup <= half_word;
+            if (display_deadline && dma_running) begin
+                draining <= store_phase && !copy_store;
+                dma_running <= store_phase && !copy_store;
+            end
+            if (copy_done || (copy_store && draining)) begin
                 dma_running <= 0;
-            if (dma_start)
+                draining <= 0;
+            end
+            if (dma_start) begin
                 dma_running <= 1;
+                draining <= 0;
+            end
             if (begin_sat) begin
                 sat_pending <= 0;
                 sat_running <= 1;
@@ -293,8 +557,9 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             reload_row <= 0;
             enabled <= 0;
         end else begin
-            if (start_line) begin
+            if (draw && horizontal == H_DELAY && chars_left == 0 && subdot == 6)
                 enabled <= layers;
+            if (start_line) begin
                 line_scroll <= scroll_x;
                 row <= (!in_frame || ypos == 0 || reload_row) ? scroll_y : row + 1'b1;
                 reload_row <= 0;
@@ -420,10 +685,42 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     wire on_row = dy < (height[1] ? 10'd64 : tall ? 10'd32 : 10'd16);
     wire evaluate = tick < 256 && sat_valid && next_row <= {1'b0,vdw} &&
                     on_row && (tick[1:0] == 1 || (wide && tick[1:0] == 2));
-    logic [29:0] slots [0:15];
-    logic [4:0] count;
-    logic excess;
-    wire [29:0] cell_data = slots[count[3:0] - 1'b1];
+    logic [30:0] slots [0:15];
+    // Sprite patterns can only use complete character clocks left
+    // after the background. Each 16-dot cell consumes 4, 8 or 16 dots.
+    wire [7:0] line_chars = last_phase == 3 ? 42 : last_phase == 2 ? 56 : 85;
+    wire [7:0] required_chars = {1'b0,hdw} + 3;
+    wire [7:0] spare_chars = required_chars >= line_chars ? 0 :
+                             line_chars - required_chars;
+    wire [7:0] capacity = sprite_mode == 3 ? spare_chars >> 1 :
+                          sprite_mode == 2 ? spare_chars : spare_chars << 1;
+    wire [4:0] cell_limit = capacity >= 16 ? 16 : capacity[4:0];
+    logic [4:0] count, evaluated_cells;
+    always_ff @(posedge clk) begin
+        if (reset) evaluated_cells <= 0;
+        else if (ce && tick == 256) evaluated_cells <= count;
+    end
+    logic excess, row_overflow;
+    always_ff @(posedge clk) begin
+        if (reset) row_overflow <= 0;
+        else if (start_line) row_overflow <= excess;
+    end
+    // The evaluator includes transparent and horizontally hidden cells.
+    // The VRAM bus reserves fetch time for them even on a hidden layer.
+    always_ff @(posedge clk) begin
+        if (reset) sprite_dots <= 0;
+        else if (draw) begin
+            if (compare_delay == 3 && !burst && in_frame) begin
+                case (sprite_mode)
+                    2: sprite_dots <= {1'b0,evaluated_cells,3'b0};
+                    3: sprite_dots <= {evaluated_cells,4'b0};
+                    default: sprite_dots <= {2'b0,evaluated_cells,2'b0};
+                endcase
+            end else if (sprite_dots != 0 && active_dot)
+                sprite_dots <= sprite_dots - 1'b1;
+        end
+    end
+    wire [30:0] cell_data = slots[count[3:0] - 1'b1];
     wire [9:0] cell_x = cell_data[28:19];
     wire [4:0] cell_attr = cell_data[17:13];
 
@@ -446,8 +743,8 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             plane <= 0;
             offset <= 0;
         end else if (ce) begin
-            if (evaluate && count < 16) begin
-                slots[count[3:0]] <= {tick[7:2] == 0,sx,flip_x,
+            if (evaluate && count < cell_limit) begin
+                slots[count[3:0]] <= {entry[32],tick[7:2] == 0,sx,flip_x,
                                       entry[55],entry[51:48],pattern,sy[3:0]};
                 count <= count + 1'b1;
             end
@@ -472,7 +769,7 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     always_ff @(posedge clk) begin
         if (reset || start_line)
             excess <= 0;
-        else if (ce && evaluate && count == 16)
+        else if (ce && evaluate && count == cell_limit)
             excess <= 1;
     end
 
@@ -485,8 +782,12 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     logic [9:0] stamp_x;
     logic [8:0] stamp_data;
     wire [3:0] bit_s = cell_data[18] ? offset : ~offset;
-    wire [3:0] ink = {planes[3][bit_s],planes[2][bit_s],
+    wire [3:0] four_planes = {planes[3][bit_s],planes[2][bit_s],
                       planes[1][bit_s],planes[0][bit_s]};
+    // In two-plane mode the low bit of the SAT pattern word
+    // selects one of the two pictures sharing the same address.
+    wire [3:0] ink = sprite_mode != 1 ? four_planes :
+                     cell_data[30] ? {2'b0,four_planes[3:2]} : {2'b0,four_planes[1:0]};
     wire [9:0] paint_x = clear_line ? tick[9:0] : cell_x + {6'd0,offset};
     wire [3:0] previous = bank ? pixel_a[3:0] : pixel_b[3:0];
     wire [9:0] sprite = bank ? pixel_b : pixel_a;
@@ -533,9 +834,21 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     // Only enabled sources can set status. Reading it acknowledges all six
     // latched events. A new event on the same edge remains pending.
     wire collision = draw && active && opaque_sprite && sprite[9];
-    wire overflow = start_line && layers[0] && excess;
-    wire [5:0] events = {vblank,copy_done,sat_irq,raster,overflow,collision};
-    wire [5:0] masks = {controls[3],dma_ctrl[1:0],controls[2:0]};
+    // The overflow check follows L by nine dots even if HDW
+    // describes only one character and the width has already ended.
+    logic [3:0] overflow_delay;
+    always_ff @(posedge clk) begin
+        if (reset) overflow_delay <= 0;
+        else if (start_width) overflow_delay <= 9;
+        else if (draw && overflow_delay != 0)
+            overflow_delay <= overflow_delay - 1'b1;
+    end
+    wire overflow = draw && overflow_delay == 1 && enabled[0] &&
+                    row_overflow && in_frame;
+    wire [5:0] events = {vblank,copy_irq,sat_irq,raster,overflow,collision};
+    // RC remains sensitive to an enable write through the request dot.
+    wire rc_enable = controls[2] || (reg_lo && index == CR && wdata[2]);
+    wire [5:0] masks = {controls[3],dma_ctrl[1:0],rc_enable,controls[1:0]};
     assign irq = |status;
     always_ff @(posedge clk) begin
         if (reset)

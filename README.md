@@ -56,7 +56,8 @@ The DE25 port runs headerless PC Engine and TurboGrafx-16 HuCards
 (`.pce`) and SuperGrafx cartridges (`.sgx`). For US cartridges select
 **Console** then **USA**. The [CD adapter](boards/de25nano/pce/README.md#launch-a-cd)
 uses a separate PC Engine CD library and a user-supplied System Card.
-The DE25 Linux port supports cartridge and CD play. The DE25 tests covered
+The DE25 Linux port supports cartridge and CD play. The [kit results](fes/tested.toml)
+identify the tested packages. The DE25 tests covered
 a SuperGrafx cartridge with directional input and firing, ISO gameplay,
 mixed CUE/BIN and CHD audio, and two commercial CDs. One commercial CD
 reached the city controls and the other reached its title screen. Game

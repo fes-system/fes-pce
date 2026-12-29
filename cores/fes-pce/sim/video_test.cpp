@@ -10,8 +10,8 @@ namespace {
 constexpr unsigned line_ticks = 1365;
 constexpr unsigned frame_ticks = line_ticks * 262;
 constexpr unsigned vdc2 = 0x10;
-constexpr unsigned first_line = 20;
-constexpr unsigned first_dot = 48;
+constexpr unsigned first_line = 19;
+constexpr unsigned first_dot = 64;
 
 void require(bool ok, const char* message) {
     if (!ok) {
@@ -112,7 +112,7 @@ struct Video {
     }
     void screen(unsigned width, unsigned height, unsigned base = 0) {
         reg(10, 0x0202, base);
-        reg(11, 0x0400 | (width / 8 - 1), base);
+        reg(11, 0x2000 | (width / 8 - 1), base);
         reg(12, 0x0f02, base);
         reg(13, height - 1, base);
         reg(14, 3, base);
@@ -165,7 +165,7 @@ struct Video {
                     continue;
                 require(dut.hsync == (t < 96), "horizontal sync");
                 require(dut.vsync == (y < 3), "vertical sync");
-                unsigned x = t / div - first_dot;
+                unsigned x = t / div - first_dot - (div == 3 ? 8 : 0);
                 unsigned row = y - first_line;
                 require(dut.de == (x < width && row < height), "active area");
                 if (!dut.de)
@@ -223,10 +223,10 @@ void bus_and_dma() {
     v.reg(16, 0x1209);
     v.reg(17, 0x2000);
     v.reg(18, 9);
-    v.run(12); // three dots, second source read has just completed
+    v.run(12); // three dots, first word still in flight
     require(v.read(0) == 0 && !v.dut.irq, "early DMA completion");
     require(v.peek(0x1205) == 0x9905, "CPU prefetch during DMA");
-    v.run(22*4);
+    v.run(56*4);
     require(v.dut.irq && v.read(0) == 0x10, "DMA completion");
     require(!v.dut.irq && v.read(0) == 0, "status acknowledge");
     for (unsigned i = 0; i < 10; i++)
@@ -235,7 +235,7 @@ void bus_and_dma() {
     v.reg(16, 0x1200);
     v.reg(17, 0x3008);
     v.reg(18, 8);
-    v.run(18*4);
+    v.run(44*4);
     require(!v.dut.irq && v.read(0) == 0, "masked DMA");
     for (unsigned i = 0; i < 9; i++)
         require(v.peek(0x3008-i) == 0x9900+i, "decreasing destination");
@@ -277,6 +277,22 @@ unsigned pattern(unsigned code, unsigned x, unsigned y) {
     return (5*code + 3*x + 7*y) & 15;
 }
 
+void raster_width() {
+    Video v;
+    v.screen(256,224);
+    v.run(frame_ticks);
+    v.reg(5, 4);
+    v.reg(6, 64 + 4);
+    v.run((first_line + 4) * line_ticks);
+    require(v.dut.irq && v.read(0) == 4, "normal width compare");
+    v.reg(6, 64 + 5);
+    v.reg(11, 0x201c); // 29 characters. A row is 24 dots shorter.
+    v.run((32 + 232 + 16 + 2) * 4 - 1);
+    require(!v.dut.irq, "short width early compare");
+    v.run(1);
+    require(v.dut.irq && v.read(0) == 4, "short width compare");
+}
+
 void backgrounds() {
     Video v;
     v.identity_colors();
@@ -310,13 +326,17 @@ void backgrounds() {
 
     // One active scanline after a BYR write takes the supplied row directly.
     v.write(0x400, 0);
-    v.run((first_line+4) * line_ticks);
+    // The width starts at dot 32. RCR compares at E + 16 and
+    // requests IRQ at the end of dot E + 17.
+    constexpr unsigned raster_tick = (32 + 256 + 16 + 2) * 4 - 1;
+    v.screen(256, 224);
+    v.run((first_line + 3) * line_ticks + raster_tick);
     require(!v.dut.irq, "early raster IRQ");
     v.run(1);
     require(v.dut.irq && v.read(0) == 4, "raster IRQ line");
     v.reg(7, 0);
     v.reg(8, 7);
-    v.run(line_ticks - 1 + (first_dot+1)*4);
+    v.run(line_ticks - raster_tick - 1 + (first_dot+1)*4);
     require(v.pixel_ce && v.dut.de && v.dut.grb == pattern(0,0,7),
             "scroll reload");
     v.edge();
@@ -362,7 +382,9 @@ void sprites() {
     v.reg(5, 0xc3);
     v.reg(15, 1);
     v.reg(19, 0x7000);
-    constexpr unsigned end_sat = (first_line + 64 + 3) * line_ticks;
+    // The SATB request is sampled on the first blank row, then the
+    // word engine and its completion pipeline span three HSYNCs.
+    constexpr unsigned end_sat = (first_line + 64 + 4) * line_ticks + 223;
     v.run(end_sat);
     require(!v.dut.irq && v.read(0) == 0, "early SATB completion");
     v.run(1);
@@ -385,6 +407,18 @@ void sprites() {
     });
     require(v.dut.irq && (v.read(0) & 0xb) == 3, "sprite zero hit and overflow");
     require(!v.dut.irq, "sprite IRQ acknowledge");
+
+    // With HDW=0 the layer is already in its end period at L+9.
+    // The evaluated sprite count still generates overflow on that dot.
+    v.reg(11, 0x2000);
+    constexpr unsigned overflow_tick = (32 + 1 + 9) * 4 - 1;
+    v.run(first_line * line_ticks + overflow_tick);
+    require(!v.dut.irq, "short display early overflow");
+    v.run(1);
+    require(v.dut.irq && (v.read(0) & 2), "short display overflow");
+    v.run(frame_ticks - first_line * line_ticks - overflow_tick - 1);
+    v.reg(11, 0x201f);
+    v.read(0);
 
     // Change SAT RAM without updating SATB. Auto-transfer at the end of
     // this frame should replace the old sprites for the following one.
@@ -417,7 +451,8 @@ void sprites() {
 void supergrafx() {
     Video v(true);
     require(v.read(0x18) == 255 && v.read(0x29) == 0x11, "VPC reset decode");
-    v.write(0xe, 1);
+    v.write(0xe, 0xff);
+    require(v.read(0xe) == 1, "VPC target readback");
     v.write(0, 0, true);
     v.write(2, 0x34, true);
     v.write(3, 0x12, true);
@@ -495,6 +530,7 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     bus_and_dma();
     active_bus();
+    raster_width();
     backgrounds();
     palette_modes();
     sprites();

@@ -25,6 +25,7 @@ module pce_cpu (
 
     step_t step;
     logic [1:0] idle;
+    logic change_speed;
     logic [7:0] a, x, y, sp, p, ir, mpr [0:7];
     logic [7:0] mpr_latch, mask, data_latch, low;
     logic [15:0] pc, effective, src, dst, count;
@@ -309,6 +310,7 @@ module pce_cpu (
             vector_index <= 3'd7;
             idle <= 0;
             fast <= 0;
+            change_speed <= 0;
             a <= 0;
             x <= 0;
             y <= 0;
@@ -327,6 +329,8 @@ module pce_cpu (
             irq_inhibit <= p[I];
             if (idle != 0) begin
                 idle <= idle - 1'b1;
+                if (change_speed) fast <= ir[7];
+                change_speed <= 0;
             end else begin
                 step <= FETCH;
                 case (step)
@@ -361,7 +365,7 @@ module pce_cpu (
                             8'h62: a <= 0;
                             8'h82: x <= 0;
                             8'hc2: y <= 0;
-                            8'h54, 8'hd4: begin fast <= ir[7]; idle <= 1; end
+                            8'h54, 8'hd4: begin change_speed <= 1; idle <= 1; end
                             8'h18, 8'h38: p[C] <= ir[5];
                             8'h58, 8'h78: p[I] <= ir[5];
                             8'hd8, 8'hf8: p[D] <= ir[5];
