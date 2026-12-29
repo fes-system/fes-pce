@@ -367,7 +367,7 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     logic [15:0] a_data, b_data, read_buffer;
     logic cpu_result;
     wire [15:0] read_word = cpu_result ? a_data : read_buffer;
-    wire vram_write = (put && !defer_write && !maw[15]) || drain_write || (copy_store && !dest[15]);
+    wire vram_write = (put && !defer_write && !maw[15]) || drain_write || (copy_store && !next_dest[15]);
     always_comb begin
         if (drain_write)
             port_a = posted_address;
