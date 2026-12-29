@@ -6,6 +6,8 @@ This directory contains the complete standalone SystemVerilog console,
 its host adapters and tests. It is development hardware. Simulation
 checks exercise individual chips and small programs. They do not establish
 game compatibility, System Card boot, physical timing or kit acceptance.
+See the [Turbo Tests results](TURBO.md) for per-suite simulation and DE25 scores.
+
 
 ## Reusing the parts
 
