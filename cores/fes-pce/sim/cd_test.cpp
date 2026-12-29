@@ -143,6 +143,8 @@ void registers_and_toc() {
     reply({0x20,0x02,0,0});
     command({0xde,2,1,0,0,0,0,0,0,0});
     reply({0,2,0,4});
+    command({0xde,1,0,0,0,0,0,0,0,0});
+    reply({0x20,0x02,0,0}); // data flag from the preceding track must clear
     command({0xde,2,3,0,0,0,0,0,0,0});
     reply({3,0x22,0,0});
     command({0xde,2,0xaa,0,0,0,0,0,0,0});

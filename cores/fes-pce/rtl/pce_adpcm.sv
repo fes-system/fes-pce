@@ -231,8 +231,10 @@ module pce_adpcm (
                 if (sel && we && addr == 9) length[16:9] <= wdata;
             end else if (counted) begin
                 if (length == 0) end_irq <= 1;
-                if (store) length <= length + 1'b1;
-                else if (!end_irq) length <= length - 1'b1;
+                // Concurrent playback and a RAM write advance both
+                // pointers but have no net effect on a live counter.
+                if (store && (!decode || end_irq)) length <= length + 1'b1;
+                else if (!store && !end_irq) length <= length - 1'b1;
             end
 
             if (sample_tick) begin

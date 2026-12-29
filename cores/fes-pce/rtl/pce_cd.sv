@@ -579,6 +579,7 @@ module pce_cd #(
                                     phase <= REPLY;
                                 end
                                 1: begin
+                                    directory_data <= 0;
                                     format_msf(leadout + 21'd150);
                                     reply_count <= 4;
                                 end
