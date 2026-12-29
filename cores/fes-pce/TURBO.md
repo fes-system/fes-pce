@@ -106,7 +106,42 @@ Port `284a274` ran package `a45811c7f5df31e6820766f3ce5d0b7b7601e6b497531ffd6c6e
 | video/vram.pce | 0/20 | 17/20 | 14, 15, 19 |
 | Total | 114/256 | 235/256 | |
 
+## VDC arbitration
+
+Portable `5650d2f` ran the 14 scored cartridges with the queued
+`make turbo` target. The diagnostic run preceding the DESR write-enable fix
+measured 585 CPU cycles in sprite group 17, check 6
+against 579 expected at the fastest dot clock. The suite still fails.
+
+DE25 port `34bdfe9` on FES `5f6eb89` ran package
+`9e554b6f9ef45402cba82a4f73c5309676adaa39f00803e8acb7071a438be92d`.
+All 17 cartridges launched. The 14 scored ROMs matched simulation row for
+row on raw 256 × 224 frames. Sprite group 17 was the only red row.
+All 21 restore checks passed with the original boot ID.
+
+| ROM | Simulation | DE25 |
+|---|---:|---:|
+| cpu/bus.pce | 15/15 | 15/15 |
+| cpu/cpu.pce | 22/22 | 22/22 |
+| cpu/interrupts.pce | 22/22 | 22/22 |
+| cpu/timer.pce | 20/20 | 20/20 |
+| supergrafx/dual.sgx | 18/18 | 18/18 |
+| supergrafx/vpc.sgx | 12/12 | 12/12 |
+| video/dma.pce | 22/22 | 22/22 |
+| video/geometry.pce | 20/20 | 20/20 |
+| video/raster.pce | 14/14 | 14/14 |
+| video/satb.pce | 18/18 | 18/18 |
+| video/sprites.pce | 21/22 | 21/22 |
+| video/vce.pce | 16/16 | 16/16 |
+| video/vdc.pce | 15/15 | 15/15 |
+| video/vram.pce | 20/20 | 20/20 |
+| Total | 255/256 | 255/256 |
+
 ## Visual and disc checks
+
+On `34bdfe9`, the map cartridge showed page 5 and the SuperGrafx visual
+capture was only 256 × 19. The three visual ROMs remain unscored.
+
 
 On DE25 `284a274`, visual rows 1, 3, 4 and 6 still showed red.
 The SuperGrafx visual test returned a 32 × 1 capture. The map ROM

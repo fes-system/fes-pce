@@ -128,7 +128,7 @@ void registers_and_toc() {
     command({0,0,0,0,0,0}); // no media
     finish(2);
     command({3,0,0,0,18,0});
-    reply({0x70,0,2,0,0,0,0,10,0,0,0,0,0x3a,0,0,0,0,0});
+    reply({0x70,0,2,0,0,0,0,2,0,0x0b});
 
     track(0, 90000, false);
     track(1, 0, true);
@@ -138,15 +138,19 @@ void registers_and_toc() {
     command({0,0,0,0,0,0});
     finish();
     command({0xde,0,0,0,0,0,0,0,0,0});
-    reply({1,4});
+    reply({1,4,0,0});
     command({0xde,1,0,0,0,0,0,0,0,0});
-    reply({0x20,0x02,0});
+    reply({0x20,0x02,0,0});
     command({0xde,2,1,0,0,0,0,0,0,0});
     reply({0,2,0,4});
+    command({0xde,1,0,0,0,0,0,0,0,0});
+    reply({0x20,0x02,0,0}); // data flag from the preceding track must clear
     command({0xde,2,3,0,0,0,0,0,0,0});
     reply({3,0x22,0,0});
     command({0xde,2,0xaa,0,0,0,0,0,0,0});
-    reply({0x20,2,0,4});
+    finish(2); // leadout belongs to directory mode 1
+    command({3,0,0,0,10,0});
+    reply({0x70,0,5,0,0,0,0,2,0,0x21});
     command({0xde,2,5,0,0,0,0,0,0,0});
     finish(2);
     command({3,0,0,0,3,0});
@@ -161,7 +165,7 @@ void registers_and_toc() {
     CHECK(!cd.request);
     finish(2);
     command({3,0,0,0,13,0});
-    reply({0x70,0,5,0,0,0,0,10,0,0,0,0,0x64});
+    reply({0x70,0,5,0,0,0,0,2,0,0x64});
     command({0x1f,0,0,0,0,0});
     finish(2);
 }
@@ -190,6 +194,32 @@ void feed(unsigned lba) {
     }
     CHECK(!cd.sector_ready && !cd.request && phase() == 0x88);
     cd.sector_valid = 0;
+}
+
+void subcode_clock() {
+    // The subcode bus runs with a quiet drive. Reading the request flags
+    // must not consume a byte, even with IRQ2 enabled.
+    mask(0x10);
+    read_reg(7);
+    CHECK(!cd.irq);
+    unsigned long long last = cycles;
+    for (int i = 0; i < 100; ++i) {
+        while (!cd.irq && cycles - last < 3000) tick();
+        CHECK(cd.irq);
+        if (i) CHECK(cycles - last >= 2921 && cycles - last <= 2923);
+        last = cycles;
+        CHECK(read_reg(3) & 16);
+        CHECK(cd.irq);
+        auto byte = read_reg(7);
+        CHECK(!cd.irq && read_reg(7) == byte);
+        if (byte == 0x1f) {
+            tick(2922);
+            CHECK(read_reg(7) == 0xfd);
+            mask(0);
+            return;
+        }
+    }
+    CHECK(false);
 }
 
 void read_sectors() {
@@ -239,6 +269,8 @@ void adpcm_latch(unsigned value, uint8_t control) {
     write_reg(8, value & 255);
     write_reg(9, value >> 8);
     write_reg(13, control);
+    if (control == 3) write_reg(13, 2); // select the address on the falling write hold
+    if (control == 12) write_reg(13, 8); // release hold before clearing address select
     write_reg(13, 0);
 }
 
@@ -248,23 +280,34 @@ void adpcm() {
     command({8,0,0,4,1,0});
     write_reg(11, 2);
     feed(4);
-    wait_phase(0xd8, 100000);
-    CHECK((read_reg(11) & 3) == 0 && cd.irq);
+    wait_phase(0xd8, 160000); // 4096 memory slots at 576 kHz
+    CHECK((read_reg(11) & 3) == 2 && cd.irq);
+    CHECK(read_reg(12) & 4); // the drive can finish before RAM accepts the low half
+    tick(75);
+    CHECK(!(read_reg(12) & 4));
+    write_reg(11, 0);
     finish();
     adpcm_latch(0xff00, 12);
     read_reg(10); // dummy read
     CHECK(read_reg(12) & 0x80);
-    tick(57);
+    tick(114);
     CHECK(!(read_reg(12) & 0x80));
-    for (unsigned i = 0; i < 2048; ++i)
-        CHECK(read_reg(10) == payload(i));
+    for (unsigned i = 0; i < 2048; ++i) {
+        auto got = read_reg(10);
+        if (got != payload(i)) std::fprintf(stderr, "ADPCM byte %u read %02x expected %02x\n", i, got, payload(i));
+        CHECK(got == payload(i));
+        tick(114);
+    }
 
+    // Wrap across the top of RAM. Both nibbles must finish before the
+    // CPU can queue another byte. Reset preserves the samples.
     adpcm_latch(0xffff, 3);
     write_reg(10, 0x17);
     CHECK(read_reg(12) & 4);
-    tick(33);
+    tick(75);
     CHECK(!(read_reg(12) & 4));
     write_reg(10, 0xf0);
+    tick(75);
     write_reg(13, 0x80);
     write_reg(13, 0);
     adpcm_latch(0xffff, 12);
@@ -272,53 +315,55 @@ void adpcm() {
     mask(0x04);
     write_reg(14, 15);
     write_reg(13, 0x60);
-    CHECK(cd.irq);
-    CHECK((read_reg(12) & 9) == 8);
-    mask(0x08);
     CHECK(!cd.irq);
     cd.ce = 0;
     tick(4000);
     CHECK(cd.audio_l == 0 && cd.audio_r == 0);
     cd.ce = 1;
-    tick(669);
-    CHECK(cd.audio_l == 0);
-    tick();
-    CHECK(cd.audio_l == 96 && cd.audio_r == 96); // +6
-    tick(671);
-    CHECK(cd.audio_l == 576); // +30, new index 8
-    tick(671);
-    CHECK(static_cast<int16_t>(cd.audio_l) == -432); // -63
-    tick(671);
-    CHECK(static_cast<int16_t>(cd.audio_l) == -288); // +9
-    CHECK(cd.irq && (read_reg(3) & 12) == 8);
-    CHECK((read_reg(12) & 9) == 1 && !(read_reg(13) & 32));
-    tick(672);
-    CHECK(cd.audio_l == 0);
-    write_reg(13, 0);
+    for (int i = 0; i < 11000 && !(read_reg(12) & 8); ++i) tick();
+    CHECK(read_reg(12) & 8);
     CHECK(!cd.irq);
+    for (int value : {96, 576, -432, -288}) {
+        tick(670);
+        CHECK(static_cast<int16_t>(cd.audio_l) == value && cd.audio_l == cd.audio_r);
+        CHECK((read_reg(3) & 12) == 4 && cd.irq);
+    }
+    mask(8);
+    CHECK(!cd.irq);
+    tick(672);
+    CHECK(cd.irq && (read_reg(3) & 12) == 12);
+    CHECK((read_reg(12) & 9) == 9);
+    tick(1700);
+    CHECK(cd.audio_l == 0 && (read_reg(12) & 9) == 1);
+    CHECK(cd.irq);
     adpcm_latch(0, 16);
-    mask(4);
+    CHECK(!cd.irq);
     write_reg(13, 0x60);
-    CHECK(!cd.irq); // length zero represents 64 KiB
+    tick(1400);
+    CHECK(cd.irq); // zero reaches the end on the first nibble
     write_reg(13, 0);
+    tick(1900);
 
     // High-index predictor and output clamps at half the maximum rate.
     adpcm_latch(0, 3);
-    for (int i = 0; i < 6; ++i) write_reg(10, 0x77);
-    for (int i = 0; i < 6; ++i) write_reg(10, 0xff);
+    for (int i = 0; i < 12; ++i) {
+        write_reg(10, i < 6 ? 0x77 : 0xff);
+        tick(75);
+    }
     adpcm_latch(0, 12);
     adpcm_latch(12, 16);
     write_reg(14, 14);
     write_reg(13, 0x60);
-    tick(1342);
+    for (int i = 0; i < 1400 && !(read_reg(12) & 8); ++i) tick();
     CHECK(cd.audio_l == 0);
-    tick(1);
+    tick(1342);
     CHECK(cd.audio_l == 30 * 16);
     tick(13500);
     CHECK(cd.audio_l == 0x7ff0);
     tick(13500);
     CHECK(cd.audio_l == 0x8000);
     write_reg(13, 0);
+    tick(3500);
     CHECK(cd.audio_l == 0);
 }
 
@@ -420,6 +465,7 @@ int main(int argc, char **argv) {
     cd.reset = 0;
     tick();
     registers_and_toc();
+    subcode_clock();
     read_sectors();
     adpcm();
     cdda();

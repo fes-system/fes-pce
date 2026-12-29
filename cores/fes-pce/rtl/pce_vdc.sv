@@ -71,8 +71,9 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     logic [8:0] sampled_height;
     logic [7:0] sampled_delay, sampled_end;
     logic [4:0] sampled_sync;
-    wire [9:0] restart_dot = last_phase == 2 ? 10'd16 : last_phase == 1 ? 10'd7 :
-                              10'd8;
+    // Restart at a character boundary. A three-clock line leaves
+    // seven dots over and therefore needs another character of sync.
+    wire [9:0] restart_dot = last_phase == 2 ? 10'd16 : 10'd8;
     wire restart = dot == restart_dot;
     wire boundary = subdot == 7 && dot != 0;
     wire change_part = boundary && chars_left == 0;
@@ -118,9 +119,9 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             forced_blank <= 0;
         end else if (draw) begin
             subdot <= dot == 0 ? 0 : subdot + 1'b1;
-            // At the fastest dot rate the display-start latch is
-            // already closed by the external horizontal sync.
-            if (last_phase != 1 || dot > restart_dot)
+            // The fast path loads the HDS sample from the preceding dot.
+            // Keep sampling through sync up to that setup edge.
+            if (!restart)
                 sampled_start <= hds;
             sampled_width <= hdw;
             if (subdot == 6) sampled_end_char <= hde;
@@ -176,7 +177,10 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             // display starts the same delay as a normal width end.
             match <= 0;
             if (finish_width)
-                compare_delay <= 16;
+                // In two-clock mode the control and pixel edges are
+                // one master clock apart. The registered comparison
+                // reaches the next pixel edge at the fastest rate.
+                compare_delay <= last_phase == 1 ? 5'd17 : 5'd16;
             else if (start_width && compare_delay != 1)
                 compare_delay <= 0;
             else if (compare_delay != 0) begin
