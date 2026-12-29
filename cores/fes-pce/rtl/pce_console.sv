@@ -42,7 +42,9 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
     logic video_waited, video_stall;
     wire video_cycle = valid && io && port_id < 2;
     wire ready = (!rom_req || rom_ready) && (!video_cycle || (video_waited && !video_stall));
-    wire step = ce;
+    // Host DDR misses stretch wall time. Hold the whole emulated machine
+    // so CPU instructions keep their phase against the timer and video.
+    wire step = ce && (!rom_req || rom_ready);
 
     // CPU can select master/3 or master/12. The timer is always based on
     // master/3, and PSG samples step at master/6.

@@ -36,9 +36,13 @@ struct Console {
         }
         dut.save_we = dut.reset = 0;
     }
+    // A withheld cartridge beat extends host time only.
+    unsigned master_ticks = 0;
     void step() {
+        check(ticks < 20000000, "console timed out");
         dut.rom_ready = (++ticks % 7 != 0); // exercise bus stalls
         dut.eval();
+        if (!dut.rom_req || dut.rom_ready) ++master_ticks;
         dut.rom_data = rom.at(dut.rom_addr);
         dut.sector_valid = dut.request && ticks % 3 != 0;
         dut.sector_data = static_cast<uint8_t>(delivered * 17 + 3);
@@ -158,10 +162,10 @@ static void hucard(const char *path) {
     Console c(image);
     c.dut.pad = 1;
     constexpr int frame = 1365 * 262;
-    for (int i = 0; i < frame * 4; ++i) c.step();
+    while (c.master_ticks < 4 * frame) c.step();
     std::array<unsigned,512> colors{};
     unsigned rising = 0;
-    for (int i = 0; i < frame * 3; ++i) {
+    while (c.master_ticks < 7 * frame) {
         auto last = int16_t(c.dut.audio_l);
         c.step();
         if (c.dut.pixel_ce && c.dut.de) ++colors.at(c.dut.grb);
@@ -178,15 +182,29 @@ static void hucard(const char *path) {
     c.dut.pad = 2;
     c.dut.reset = 0;
     unsigned writes = c.writes, green = 0;
-    for (int i = 0; i < frame * 5; ++i) {
+    const unsigned start = c.master_ticks;
+    while (c.master_ticks - start < 5 * frame) {
         c.step();
-        if (i >= frame * 4 && c.dut.pixel_ce && c.dut.de && c.dut.grb == 0x1c0) ++green;
+        if (c.master_ticks - start > 4 * frame && c.dut.pixel_ce && c.dut.de && c.dut.grb == 0x1c0) ++green;
     }
     check(green == 64 * 48 + 64 && writes == c.writes, "BRAM readback after reset");
     std::puts("FES HuCard: readback after reset passed");
 }
 
 int main(int argc, char **argv) {
+    {
+        Console stalled(Bytes(8192, 0xea));
+        stalled.dut.rom_ready = 0;
+        stalled.dut.eval();
+        for (int i = 0; i < 256; ++i) {
+            stalled.dut.clk = 1;
+            stalled.dut.eval();
+            stalled.dut.clk = 0;
+            stalled.dut.eval();
+            check(!stalled.dut.pixel_ce, "video advanced during cartridge miss");
+        }
+        check(stalled.dut.rom_req, "missing reset vector request");
+    }
     video_status_read();
     cartridge_banks();
     disc_boot();
