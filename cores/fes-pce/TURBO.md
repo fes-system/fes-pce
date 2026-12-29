@@ -113,23 +113,30 @@ on all 14 scored cartridges. Sprite collision timing, group 17 of
 the sprite ROM, passed along with the 512-dot display latch and SATB
 transfer checks. DE25 port `52fb785` contains the same portable tree.
 
+On DE25-461, FES `5f6eb89` loaded package
+`e064706b5e09a6cf8110eb712368f0c33d250b91820f6166ae9160e8009a408d`.
+All 17 cartridges launched. The 14 scored raw 256 × 224 final frames
+matched simulation. The menu returned, the boot ID stayed the same and
+all 21 restore checks passed. The map ROM showed page 5. The SuperGrafx
+visual frame was only 32 × 1. All three visual ROMs remain unscored.
+
 | ROM | Simulation | DE25 |
 |---|---:|---:|
-| cpu/bus.pce | 15/15 | Pending |
-| cpu/cpu.pce | 22/22 | Pending |
-| cpu/interrupts.pce | 22/22 | Pending |
-| cpu/timer.pce | 20/20 | Pending |
-| supergrafx/dual.sgx | 18/18 | Pending |
-| supergrafx/vpc.sgx | 12/12 | Pending |
-| video/dma.pce | 22/22 | Pending |
-| video/geometry.pce | 20/20 | Pending |
-| video/raster.pce | 14/14 | Pending |
-| video/satb.pce | 18/18 | Pending |
-| video/sprites.pce | 22/22 | Pending |
-| video/vce.pce | 16/16 | Pending |
-| video/vdc.pce | 15/15 | Pending |
-| video/vram.pce | 20/20 | Pending |
-| Total | 256/256 | Pending |
+| cpu/bus.pce | 15/15 | 15/15 |
+| cpu/cpu.pce | 22/22 | 22/22 |
+| cpu/interrupts.pce | 22/22 | 22/22 |
+| cpu/timer.pce | 20/20 | 20/20 |
+| supergrafx/dual.sgx | 18/18 | 18/18 |
+| supergrafx/vpc.sgx | 12/12 | 12/12 |
+| video/dma.pce | 22/22 | 22/22 |
+| video/geometry.pce | 20/20 | 20/20 |
+| video/raster.pce | 14/14 | 14/14 |
+| video/satb.pce | 18/18 | 18/18 |
+| video/sprites.pce | 22/22 | 22/22 |
+| video/vce.pce | 16/16 | 16/16 |
+| video/vdc.pce | 15/15 | 15/15 |
+| video/vram.pce | 20/20 | 20/20 |
+| Total | 256/256 | 256/256 |
 
 ### CD diagnostic
 
