@@ -73,11 +73,44 @@ bars over complete emulated frames while injecting waits. Run
 `make -C cores/fes-pce test` and the DE25 adapter test with its diagnostic
 image. Record physical results from the exact fitted package separately.
 
+## DE25 follow-up
+
+**235 of 256 cartridge groups passed on DE25**. Geometry improved from
+0/20 to 20/20 and raster from 1/14 to 14/14 after the cartridge hold.
+All 79 CPU groups passed. The kit and simulation agreed on every failed
+row. Three visual tests and the CD use different acceptance criteria.
+
+Only complete kit runs with a verified menu and baseline restore enter
+the table. The first interrupted cartridge-hold attempt is excluded.
+The repeat on DE25 461 passed all 21 restore checks with the same boot ID.
+
+
+Port `ed8de5b` ran package `c376677c9ff49dca57d9c4d200d45a4fc2f15a1e459ae7885c8988fbc4856bbd`. All 17 launches and baseline restore verified.
+Port `284a274` ran package `a45811c7f5df31e6820766f3ce5d0b7b7601e6b497531ffd6c6e2131b5225bbc`. All 17 launches and baseline restore verified.
+
+| ROM | IRQ kit | Cartridge hold kit | Failed rows on cartridge hold |
+|---|---:|---:|---|
+| cpu/bus.pce | 15/15 | 15/15 | — |
+| cpu/cpu.pce | 10/22 | 22/22 | — |
+| cpu/interrupts.pce | 18/22 | 22/22 | — |
+| cpu/timer.pce | 7/20 | 20/20 | — |
+| supergrafx/dual.sgx | 3/18 | 16/18 | 10, 13 |
+| supergrafx/vpc.sgx | 11/12 | 12/12 | — |
+| video/dma.pce | 8/22 | 13/22 | 10, 13, 14, 15, 17, 18, 20, 21, 22 |
+| video/geometry.pce | 0/20 | 20/20 | — |
+| video/raster.pce | 1/14 | 14/14 | — |
+| video/satb.pce | 6/18 | 14/18 | 10, 11, 14, 16 |
+| video/sprites.pce | 17/22 | 19/22 | 17, 19, 20 |
+| video/vce.pce | 7/16 | 16/16 | — |
+| video/vdc.pce | 11/15 | 15/15 | — |
+| video/vram.pce | 0/20 | 17/20 | 14, 15, 19 |
+| Total | 114/256 | 235/256 | |
+
 ## Visual and disc checks
 
-On DE25 `5b7e903`, the static picture still showed red indicators and
-the SuperGrafx visual capture contained just 16 lines. One map frame is
-insufficient to check every map. All three need separate visual checks.
+On DE25 `284a274`, visual rows 1, 3, 4 and 6 still showed red.
+The SuperGrafx visual test returned a 32 × 1 capture. The map ROM
+displayed page 6. Check all pages before marking it passed.
 
 The CD summary showed **8/55** in the DE25 geometry run and in the
 portable cartridge-hold simulation. Both used a locally supplied Japanese
