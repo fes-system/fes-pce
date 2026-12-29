@@ -7,6 +7,23 @@ has 14 scored cartridges. A group passes when all its checks pass. A suite
 passes only with every group green. A SYNC row counts as failed. Record the
 three visual cartridges and the CD separately. Use locally supplied media.
 
+## Reproduce the cartridge table
+
+Extract the release locally. Set `TURBO_DIR` to the directory containing
+`cpu`, `video` and `supergrafx`. Run through the Verilator queue on a
+shared FES host. For example, from `sources/misteross` with a local core tree:
+
+```sh
+python3 scripts/verilator_jobs.py run --stay --label pce-turbo --jobs 2 --cap-minutes 45 -- \
+  make -C "$PCE_ROOT/cores/fes-pce" turbo TURBO_DIR="$TURBO_DIR"
+```
+
+The optional target runs the 14 scored ROMs with the cartridge waits below.
+Read the per-ROM lines for one-based FAIL and SYNC rows. The runner returns
+0 for all groups passing, 1 for failed groups and 2 for an invalid input,
+timeout or malformed report. Make reports a failed recipe for either nonzero
+exit. Keep the ROMs outside the repository. The default tests need no media.
+
 ## Cartridge results
 
 The published baseline used DE25 port `95db428`. Geometry used portable
@@ -55,3 +72,15 @@ fetch for 256 clocks. The diagnostic also measures PSG periods and colour
 bars over complete emulated frames while injecting waits. Run
 `make -C cores/fes-pce test` and the DE25 adapter test with its diagnostic
 image. Record physical results from the exact fitted package separately.
+
+## Visual and disc checks
+
+On DE25 `5b7e903`, the static picture still showed red indicators and
+the SuperGrafx visual capture contained just 16 lines. One map frame is
+insufficient to check every map. All three need separate visual checks.
+
+The CD summary showed **8/55** in the DE25 geometry run and in the
+portable cartridge-hold simulation. Both used a locally supplied Japanese
+System Card 3.0. The DE25 test cue omitted INDEX 02/03 and FLAGS PRE to
+fit the importer. The simulation passed track starts and sector data to
+the core. This leaves subindex and pre-emphasis coverage open.

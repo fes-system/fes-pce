@@ -58,3 +58,11 @@ vectors: rtl/pce_cpu.sv sim/cpu_test.cpp | $(OUT)
 # Preserve inferred memories for the target FPGA's block RAM mapper.
 synth: | $(OUT)
 	$(YOSYS) -l "$(OUT)/synth.log" -p 'read_verilog -sv $(PCE); synth -top pce_console -run begin:fine; techmap; opt; abc -lut 6; clean; check -assert; stat; write_json "$(OUT)/pce_console.json"'
+
+# Optional external diagnostic suite. Keep it out of the media-free test target.
+$(eval $(call bench,turbo,pce_console,$(PCE),-Wall))
+
+.PHONY: turbo
+turbo: $(OUT)/turbo/Vpce_console
+	test -n "$(TURBO_DIR)"
+	"$<" "$(TURBO_DIR)"
