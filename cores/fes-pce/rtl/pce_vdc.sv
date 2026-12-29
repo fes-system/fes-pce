@@ -71,8 +71,11 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     logic [8:0] sampled_height;
     logic [7:0] sampled_delay, sampled_end;
     logic [4:0] sampled_sync;
-    wire [9:0] restart_dot = last_phase == 2 ? 10'd16 : last_phase == 1 ? 10'd7 :
-                              10'd8;
+    // The dot counter advances on the pixel edge. In two-clock
+    // mode the first character boundary after sync is dot 1; the
+    // next one loads HDS. Keep the compare and pixel clocks distinct.
+    wire fast_dot = last_phase == 1;
+    wire [9:0] restart_dot = last_phase == 2 ? 10'd16 : fast_dot ? 10'd9 : 10'd8;
     wire restart = dot == restart_dot;
     wire boundary = subdot == 7 && dot != 0;
     wire change_part = boundary && chars_left == 0;
@@ -117,7 +120,8 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             sampled_width <= 0;
             forced_blank <= 0;
         end else if (draw) begin
-            subdot <= dot == 0 ? 0 : subdot + 1'b1;
+            if (dot == 0) subdot <= fast_dot ? 3'd7 : 3'd0;
+            else subdot <= subdot + 1'b1;
             // At the fastest dot rate the display-start latch is
             // already closed by the external horizontal sync.
             if (last_phase != 1 || dot > restart_dot)
