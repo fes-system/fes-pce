@@ -3,7 +3,7 @@
 // Port A serves the CPU and DMA, port B fetches tiles and sprite patterns.
 module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     input  logic clk, reset, ce, draw, start_line, end_line, last_line,
-    input  logic [1:0] last_phase,
+    input  logic [1:0] phase, last_phase,
     input  logic [9:0] dot,
     input  logic [8:0] line,
     input  logic sel, we,
@@ -197,7 +197,10 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     wire prefetch = (reg_hi && index == MARR) || get;
     wire [15:0] next_mar = get ? mar : {wdata,mar[7:0]};
     wire acknowledge = sel && !we && addr == 0;
-    wire dma_start = reg_hi && index == LENR;
+    wire length_busy;
+    wire start_copy = reg_hi && index == LENR && !length_busy;
+    logic [4:0] cancel_wait;
+    wire dma_start = start_copy && cancel_wait == 0;
     wire request_sat = reg_hi && index == SATB;
     logic dma_running, sat_pending, sat_running, store_phase;
     logic [7:0] sat_offset;
@@ -206,8 +209,9 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     logic [3:0] completion;
     logic [2:0] copy_setup;
     logic draining;
-    wire display_deadline = draw && compare_delay == 4 &&
-                            vertical == V_DELAY && rows_left == 0 && !burst;
+    logic immediate_copy;
+    wire display_deadline = draw && compare_delay == 1 &&
+                            vertical == V_DISPLAY && rows_left == sampled_height && !burst;
     wire [2:0] half_word = access_mode == 3 ? 4 : 2;
     logic sat_completion;
     logic [15:0] posted_data;
@@ -236,10 +240,20 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     wire background_bus = in_frame && !burst &&
         ((horizontal == H_DISPLAY && (chars_left != hdw || subdot >= 2)) ||
          (compare_delay != 0) || match);
+    // A request already blocked by the display has had time
+    // to register its command before the first available bus slot.
+    logic bus_wait;
+    always_ff @(posedge clk) begin
+        if (reset || !queued)
+            bus_wait <= 0;
+        else if (draw && active_dot && (sprite_dots != 0 || background_bus))
+            bus_wait <= 1;
+    end
     wire cpu_slot = sprite_dots == 0 && (access_mode == 3 ? subdot[1:0] == 2 && !background_bus :
                 access_mode != 0 && background_bus ? subdot == 6 : !subdot[0]);
 
-    wire defer_write = ce && put && dma_bus;
+    wire sat_turnaround = sat_running && sat_setup >= (last_phase == 3 ? 9 : 7);
+    wire defer_write = ce && put && dma_bus && !sat_turnaround;
     wire drain_write = posted && draw && !dma_bus && active_dot && cpu_slot;
     wire cpu_put = (put && !defer_write) || drain_write;
 
@@ -269,7 +283,8 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             // Layer enables and VM have different deadlines. The VDC
             // keeps both bus allocations through the following display.
             if (draw && horizontal == H_DELAY && chars_left == 0 &&
-                subdot == 5 && new_frame)
+                subdot == 6 && (new_frame ? sampled_sync < 2 :
+                vertical == V_SYNC && rows_left == 1))
                 burst <= layers == 0;
             if (draw && blank_delay == 2) begin
                 access_mode <= next_access_mode;
@@ -282,7 +297,7 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
                     queued <= 0;
                     case (access_mode)
                         0: work_left <= reading ? 4 : 3;
-                        3: work_left <= reading ? 9 : 7;
+                        3: work_left <= (reading ? 9 : 7) - {3'd0,bus_wait};
                         default: work_left <= reading ? 5 : 3;
                     endcase
                 end else if (work_left != 0) begin
@@ -305,13 +320,43 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     wire begin_sat = enter_blank && (sat_pending || dma_ctrl[4]);
     assign dma_bus = sat_running || (dma_running && (burst || !display_period || enter_blank || draining));
     wire half_slot = access_mode == 3 ? subdot[1:0] == 0 : !subdot[0];
-    wire dma_slot = draw && active_dot && half_slot && !begin_sat &&
+    // The dot counter realigns at the end of dot zero. Dot one
+    // resumes the interrupted character, not a second slot zero.
+    wire dma_slot = draw && active_dot && (dot != 1 || last_phase == 1 || (sat_running && access_mode != 3)) && half_slot && !begin_sat &&
                     dma_bus && sat_setup == 0 && (sat_running || copy_setup == 0) && !cpu_put && !prefetch;
     wire dma_store = dma_slot && store_phase;
     wire sat_store = dma_store && sat_running;
     wire copy_store = dma_store && !sat_running;
     wire sat_done = sat_store && sat_offset == 255;
     wire copy_done = copy_store && length == 0;
+    // DMA owns each address during its half of a VRAM word. The
+    // CPU can update the next address on the writeback edge.
+    wire copying = dma_bus && !sat_running && copy_setup == 0;
+    // The address counters have separate writeback intervals. LENR
+    // spans both updates and opens at the source-slot boundary.
+    wire wide_word = access_mode == 3;
+    // A word has a source half and a destination half. The CPU
+    // cannot replace an address in its last dot of writeback.
+    wire address_busy = copying && (wide_word ?
+                        subdot[1:0] != 0 && (subdot[1:0] != 3 || !draw) :
+                        !half_slot && !draw);
+    wire source_busy = address_busy && store_phase;
+    wire dest_busy = address_busy && !store_phase;
+    wire count_open = half_slot || (draw && (!wide_word || subdot[1:0] == 3));
+    assign length_busy = copying && !(count_open && !store_phase);
+    wire source_overwrite = (reg_lo || reg_hi) && index == SOUR && copying && store_phase && !source_busy;
+    logic source_replaced;
+    always_ff @(posedge clk) begin
+        if (reset || dma_start || dma_slot || begin_sat)
+            source_replaced <= 0;
+        else if (source_overwrite)
+            source_replaced <= 1;
+    end
+    wire [14:0] next_source = !source_busy && index == SOUR ?
+        (reg_lo ? {source[14:8],wdata} : reg_hi ? {wdata[6:0],source[7:0]} :
+         source[14:0]) : source[14:0];
+    wire [15:0] next_dest = !dest_busy && index == DESR ?
+        (reg_lo ? {dest[15:8],wdata} : reg_hi ? {wdata,dest[7:0]} : dest) : dest;
     wire transfer_irq = draw && active_dot && completion == 1;
     wire sat_irq = transfer_irq && sat_completion;
     wire copy_irq = transfer_irq && !sat_completion;
@@ -333,7 +378,7 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
         else if (sat_running)
             port_a = sat_pointer + {7'd0,sat_offset};
         else
-            port_a = store_phase ? dest[14:0] : source[14:0];
+            port_a = store_phase ? next_dest[14:0] : next_source;
     end
     wire read_a = prefetch || (dma_slot && !store_phase);
     logic [15:0] vram [0:32767];
@@ -430,8 +475,8 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             if (prefetch)
                 mar <= next_mar + stride;
             if (copy_store) begin
-                source <= dma_ctrl[2] ? source - 1'b1 : source + 1'b1;
-                dest <= dma_ctrl[3] ? dest - 1'b1 : dest + 1'b1;
+                if (!source_replaced) source <= dma_ctrl[2] ? source - 1'b1 : source + 1'b1;
+                dest <= dma_ctrl[3] ? next_dest - 1'b1 : next_dest + 1'b1;
                 length <= length - 1'b1;
             end
             if (reg_lo) begin
@@ -459,9 +504,9 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
                     VDR: vdw[7:0] <= wdata;
                     VCR: vcr <= wdata;
                     DCR: dma_ctrl <= wdata[4:0];
-                    SOUR: source[7:0] <= wdata;
-                    DESR: dest[7:0] <= wdata;
-                    LENR: length[7:0] <= wdata;
+                    SOUR: if (!source_busy) source[7:0] <= wdata;
+                    DESR: if (!dest_busy && !copy_store) dest[7:0] <= wdata;
+                    LENR: if (!length_busy) length[7:0] <= wdata;
                     SATB: sat_base[7:0] <= wdata;
                     default: ;
                 endcase
@@ -477,9 +522,9 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
                     HDR: hde <= wdata[6:0];
                     VSR: vds <= wdata;
                     VDR: vdw[8] <= wdata[0];
-                    SOUR: source[15:8] <= wdata;
-                    DESR: dest[15:8] <= wdata;
-                    LENR: length[15:8] <= wdata;
+                    SOUR: if (!source_busy) source[15:8] <= wdata;
+                    DESR: if (!dest_busy && !copy_store) dest[15:8] <= wdata;
+                    LENR: if (!length_busy) length[15:8] <= wdata;
                     SATB: sat_base[14:8] <= wdata[6:0];
                     default: ;
                 endcase
@@ -491,6 +536,7 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     // blank. A pending VRAM copy resumes with a fresh source read.
     always_ff @(posedge clk) begin
         if (reset) begin
+            cancel_wait <= 0;
             dma_running <= 0;
             store_phase <= 0;
             sat_pending <= 0;
@@ -500,18 +546,30 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             sat_pointer <= 0;
             completion <= 0;
             sat_completion <= 0;
+            immediate_copy <= 0;
             copy_setup <= 0;
             draining <= 0;
         end else begin
-            if (begin_sat)
-                sat_setup <= last_phase == 3 ? 10 : 8;
-            else if (draw && sat_setup != 0) begin
+            if (enter_blank || sat_done)
+                immediate_copy <= 0;
+            else if (dma_start)
+                immediate_copy <= !display_period;
+            // Count the table setup before arbitration for a full
+            // read/write pair. The VCE divider controls address timing.
+            if (begin_sat) begin
+                case (last_phase)
+                    3: sat_setup <= wide_word ? 8 : 10;
+                    1: sat_setup <= wide_word ? 14 : 4;
+                    default: sat_setup <= 8;
+                endcase
+            end else if (draw && sat_setup != 0) begin
                 sat_setup <= sat_setup - 1'b1;
                 if (sat_setup == (last_phase == 3 ? 3 : 1)) sat_pointer <= sat_base;
             end
             if (sat_done || copy_done) begin
                 sat_completion <= sat_done;
-                completion <= access_mode == 3 ? 6 : 4;
+                completion <= access_mode == 3 ? (sat_done && last_phase != 1 ? 2 : 6) :
+                              (copy_done && immediate_copy ? 6 : 4);
             end else if (draw && active_dot && completion != 0)
                 completion <= completion - 1'b1;
             // No new word can start after E+16 of the last delay
@@ -519,11 +577,16 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             // addresses intact for a subsequent copy.
             if (draw && active_dot && copy_setup != 0)
                 copy_setup <= copy_setup - 1'b1;
-            if ((enter_blank && dma_running) || (dma_start && !display_period))
-                copy_setup <= half_word;
-            if (display_deadline && dma_running) begin
-                draining <= store_phase && !copy_store;
-                dma_running <= store_phase && !copy_store;
+            if (((enter_blank || sat_done) && dma_running) || (dma_start && !display_period))
+                copy_setup <= sat_done ? half_word + 3'd2 :
+                              enter_blank ? 3'd3 : half_word + (phase == 0 ? 3'd1 : 3'd2);
+            if (display_deadline && !copy_done)
+                cancel_wait <= 16;
+            else if (draw && cancel_wait != 0)
+                cancel_wait <= cancel_wait - 1'b1;
+            if (display_deadline && (dma_running || dma_start)) begin
+                draining <= !copy_store && copy_setup < half_word;
+                dma_running <= !copy_store && copy_setup < half_word;
             end
             if (copy_done || (copy_store && draining)) begin
                 dma_running <= 0;
@@ -719,7 +782,7 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     always_ff @(posedge clk) begin
         if (reset) sprite_dots <= 0;
         else if (draw) begin
-            if (compare_delay == 3 && !burst && in_frame) begin
+            if (compare_delay == 2 && !burst && in_frame) begin
                 case (sprite_mode)
                     2: sprite_dots <= {1'b0,evaluated_cells,3'b0};
                     3: sprite_dots <= {evaluated_cells,4'b0};
@@ -840,9 +903,22 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             color = {1'b0,background};
     end
 
-    // Only enabled sources can set status. Reading it acknowledges all six
-    // latched events. A new event on the same edge remains pending.
-    wire collision = draw && active && opaque_sprite && sprite[9];
+    // A read that sees a collision holds its clear through the
+    // current pixel. Leave the first contact pending if status was
+    // previously clear. The enable is sampled at the pixel boundary.
+    logic collision_clear;
+    logic contact_mask;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            collision_clear <= 0;
+            contact_mask <= 0;
+        end else begin
+            if (acknowledge && status[0]) collision_clear <= 1;
+            else if (draw) collision_clear <= 0;
+            if (draw) contact_mask <= controls[0];
+        end
+    end
+    wire collision = !collision_clear && draw && active && opaque_sprite && sprite[9];
     // The overflow check follows L by nine dots even if HDW
     // describes only one character and the width has already ended.
     logic [3:0] overflow_delay;
@@ -858,7 +934,7 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     // RC remains sensitive to an enable write through the request dot.
     wire rc_enable = controls[2] || (reg_lo && index == CR && wdata[2]);
     wire blank_enable = reg_lo && index == CR ? wdata[3] : controls[3];
-    wire [5:0] masks = {blank_enable,dma_ctrl[1:0],rc_enable,controls[1:0]};
+    wire [5:0] masks = {blank_enable,dma_ctrl[1:0],rc_enable,controls[1],contact_mask};
     assign irq = |status;
     always_ff @(posedge clk) begin
         if (reset)
