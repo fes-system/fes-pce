@@ -143,19 +143,21 @@ visual frame was only 32 × 1. All three visual ROMs remain unscored.
 The locally supplied test disc and Japanese System Card 3.0 ran in
 console simulation using a multi-track table and raw sectors. Each
 number below is a one-based CD group. The result reader recorded
-all 55 entries and separated the optional hardware checks.
+all 55 entries. State 2 means a failed check. State 5 means the drive
+returned an error before the test could start. Both count against the total.
 
 | Result | Simulation | Groups |
 |---|---:|---|
 | Pass | 37 | 1–24, 26–31, 35–38, 41, 51–52 |
 | Fail | 15 | 25, 32–34, 39–40, 42–43, 47–50, 53–55 |
-| Arcade Card absent | 3 | 44–46 |
+| CD audio drive errors | 3 | 44–46 |
 
 The DE25 CD rerun on `52fb785` used the same admitted package and
 the local System Card and test cue described below. The raw 256 × 224
 summary at capture 59 showed **37 pass, 18 fail**, up from **8/55**.
-It reported no Arcade Card. The hardware totals include the three
-hardware skips in the fail column. The kit summary only reports totals
+It reported no Arcade Card. Those optional tests are outside the 55.
+The three drive errors count in the six CD audio failures in simulation.
+The kit summary only reports totals
 by category. Individual failing IDs above come from simulation.
 
 | DE25 CD category | Pass | Fail |
@@ -164,11 +166,10 @@ by category. Individual failing IDs above come from simulation.
 | ADPCM memory | 9 | 0 |
 | ADPCM playback | 10 | 0 |
 | ADPCM transfer | 3 | 1 |
-| Commands | 3 | 7 |
+| Commands | 3 | 3 |
 | Data | 4 | 2 |
 | CD audio | 1 | 6 |
 | Sound and subcode | 2 | 6 |
-| Arcade Card absent | 0 | 3 |
 | Total | 37 | 18 |
 
 **CD restore failed.** The package list and menu returned and the
