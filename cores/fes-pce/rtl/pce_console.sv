@@ -118,10 +118,51 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
     logic timer_on, timer_pending, underflow;
     logic [1:0] unit_end;
     logic [2:0] stop_irq_delay;
-    logic [2:0] irq_mask, sampled_mask;
+    logic [2:0] irq_mask;
     logic video_irq, cd_irq;
     wire [2:0] pending = {timer_pending, video_irq, cd && cd_irq};
-    wire [2:0] irq = pending & ~sampled_mask;
+    // A final video access can stretch beyond the CPU's decision.
+    // Hold its request across the wait. Outside video the external
+    // lines remain live, but the mask still precedes the final write.
+    logic [2:0] decision;
+    logic [1:0] saved_mask;
+    logic waiting_video;
+    wire [2:0] irq = waiting_video ? decision :
+                     {decision[2], pending[1:0] & ~saved_mask[1:0]};
+    wire timer_ack = io_wr && port_id == 5 && addr[1:0] == 3;
+    // An acknowledge removes the previous request, but cannot undo
+    // a new underflow on the same sampling edge.
+    wire timer_edge = (timer_on && underflow) || stop_irq_delay == 1;
+    wire timer_irq = timer_ack ? timer_edge : timer_pending || stop_irq_delay == 1;
+
+    // At low speed a status read clears the VDC before the interrupt
+    // decision. Retain the byte for the CPU; never read the port twice.
+    wire status_read = video_cycle && port_id == 0 && addr[1:0] == 0 && !we;
+    logic [7:0] video_snapshot, video_q, cd_q;
+    wire slow_status = status_read && !fast;
+    wire status_strobe = step && cpu_base && slow == 2 && video_waited && slow_status;
+    wire [2:0] irq_sources = {timer_irq, video_irq, cd && cd_irq};
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            decision <= 0;
+            waiting_video <= 0;
+            saved_mask <= 0;
+            video_snapshot <= 0;
+        end else begin
+            if (status_strobe) video_snapshot <= video_q;
+            // At high speed the status read overlaps the request
+            // window. Acknowledge and IRQ entry can both be observed.
+            if (step && prescale == 0 && fast && status_read && video_waited)
+                decision[1] <= video_irq && !irq_mask[1];
+            if (cpu_ce) begin
+                waiting_video <= video_cycle;
+                saved_mask <= irq_mask[1:0];
+                if (!(video_cycle && video_waited) || slow_status)
+                    decision <= irq_sources & ~irq_mask;
+            end
+        end
+    end
+
     logic [7:0] latch;
 
     always_ff @(posedge clk) begin
@@ -136,11 +177,8 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
             divider <= 0;
             timer_pending <= 0;
             irq_mask <= 0;
-            sampled_mask <= 0;
             latch <= 0;
         end else begin
-            // The CPU samples the mask before the final write cycle.
-            if (cpu_ce) sampled_mask <= irq_mask;
             if (step && cpu_base && stop_irq_delay != 0) begin
                 stop_irq_delay <= stop_irq_delay - 1'b1;
                 if (stop_irq_delay == 1) timer_pending <= 1;
@@ -194,7 +232,6 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
         end
     end
 
-    logic [7:0] video_q, cd_q;
     always_comb begin
         rdata = 8'hff;
         if (rom_sel) rdata = rom_data;
@@ -202,7 +239,7 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
         if (backup_sel && bram_enable) rdata = save_out;
         if (sysram_sel) rdata = sysram_q;
         if (io) case (port_id)
-            0,1: rdata = video_q;
+            0,1: rdata = slow_status ? video_snapshot : video_q;
             2: rdata = latch;
             3: rdata = {latch[7], timer};
             4: rdata = {~cd, ~usa, 2'b11, keys};
@@ -222,7 +259,7 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
     );
     pce_video #(.SINGLE_READ_VRAM(SINGLE_READ_VRAM)) video (
         .clk, .reset, .ce(step), .sgx, .st_imm(vdc_direct),
-        .sel(transfer && io && port_id < 2), .we, .addr(addr[10:0]), .wdata,
+        .sel(status_strobe || (transfer && io && port_id < 2 && !slow_status)), .we, .addr(addr[10:0]), .wdata,
         .rdata(video_q), .irq(video_irq), .stall(video_stall), .pixel_ce, .hsync, .vsync, .de, .grb
     );
     logic signed [15:0] psg_l, psg_r, cd_l, cd_r;

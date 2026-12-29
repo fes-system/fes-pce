@@ -68,7 +68,6 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     logic [2:0] blank_delay;
     logic match, new_frame, restart_ready, forced_blank;
     logic [6:0] sampled_end_char, sampled_start, sampled_width;
-    logic [9:0] sampled_compare;
     logic [8:0] sampled_height;
     logic [7:0] sampled_delay, sampled_end;
     logic [4:0] sampled_sync;
@@ -81,6 +80,18 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     wire finish_width = horizontal == H_DISPLAY && (restart || change_part);
     wire [9:0] next_raster = restart_ready ?
                              10'd64 : raster_row + 1'b1;
+    // The compare samples RCR two master clocks before the dot
+    // boundary. The pixel divider does not scale this setup window.
+    logic [9:0] sampled_compare, buffered_compare;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            sampled_compare <= 0;
+            buffered_compare <= 0;
+        end else if (ce) begin
+            sampled_compare <= compare_line;
+            buffered_compare <= sampled_compare;
+        end
+    end
     wire raster = match && draw;
     wire vblank = draw && blank_delay == 1;
 
@@ -97,7 +108,6 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             new_frame <= 1;
             match <= 0;
             restart_ready <= 0;
-            sampled_compare <= 0;
             sampled_height <= 0;
             sampled_delay <= 0;
             sampled_sync <= 0;
@@ -171,11 +181,10 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
                 compare_delay <= 0;
             else if (compare_delay != 0) begin
                 compare_delay <= compare_delay - 1'b1;
-                if (compare_delay == 2) sampled_compare <= compare_line;
                 if (compare_delay == 1) begin
                     restart_ready <= vertical == V_DELAY && rows_left == 0;
                     raster_row <= next_raster;
-                    match <= next_raster == sampled_compare;
+                    match <= next_raster == buffered_compare;
                 end
             end
         end
@@ -848,7 +857,8 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     wire [5:0] events = {vblank,copy_irq,sat_irq,raster,overflow,collision};
     // RC remains sensitive to an enable write through the request dot.
     wire rc_enable = controls[2] || (reg_lo && index == CR && wdata[2]);
-    wire [5:0] masks = {controls[3],dma_ctrl[1:0],rc_enable,controls[1:0]};
+    wire blank_enable = reg_lo && index == CR ? wdata[3] : controls[3];
+    wire [5:0] masks = {blank_enable,dma_ctrl[1:0],rc_enable,controls[1:0]};
     assign irq = |status;
     always_ff @(posedge clk) begin
         if (reset)
