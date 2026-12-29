@@ -834,8 +834,17 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     // Only enabled sources can set status. Reading it acknowledges all six
     // latched events. A new event on the same edge remains pending.
     wire collision = draw && active && opaque_sprite && sprite[9];
-    wire overflow = draw && horizontal == H_DISPLAY && chars_left + 1'b1 == hdw &&
-                    subdot == 0 && layers[0] && row_overflow && in_frame;
+    // The overflow check follows L by nine dots even if HDW
+    // describes only one character and the width has already ended.
+    logic [3:0] overflow_delay;
+    always_ff @(posedge clk) begin
+        if (reset) overflow_delay <= 0;
+        else if (start_width) overflow_delay <= 9;
+        else if (draw && overflow_delay != 0)
+            overflow_delay <= overflow_delay - 1'b1;
+    end
+    wire overflow = draw && overflow_delay == 1 && enabled[0] &&
+                    row_overflow && in_frame;
     wire [5:0] events = {vblank,copy_irq,sat_irq,raster,overflow,collision};
     // RC remains sensitive to an enable write through the request dot.
     wire rc_enable = controls[2] || (reg_lo && index == CR && wdata[2]);

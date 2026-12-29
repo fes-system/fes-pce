@@ -408,6 +408,18 @@ void sprites() {
     require(v.dut.irq && (v.read(0) & 0xb) == 3, "sprite zero hit and overflow");
     require(!v.dut.irq, "sprite IRQ acknowledge");
 
+    // With HDW=0 the layer is already in its end period at L+9.
+    // The evaluated sprite count still generates overflow on that dot.
+    v.reg(11, 0x2000);
+    constexpr unsigned overflow_tick = (32 + 1 + 9) * 4 - 1;
+    v.run(first_line * line_ticks + overflow_tick);
+    require(!v.dut.irq, "short display early overflow");
+    v.run(1);
+    require(v.dut.irq && (v.read(0) & 2), "short display overflow");
+    v.run(frame_ticks - first_line * line_ticks - overflow_tick - 1);
+    v.reg(11, 0x201f);
+    v.read(0);
+
     // Change SAT RAM without updating SATB. Auto-transfer at the end of
     // this frame should replace the old sprites for the following one.
     v.seek(0x7000);
