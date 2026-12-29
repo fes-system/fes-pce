@@ -15,14 +15,16 @@ module pce_adpcm (
     output logic signed [15:0] audio
 );
     logic [7:0] ram [0:65535];
-    logic [15:0] latch_addr, wr_ptr, rd_ptr, next_rd;
-    logic [16:0] length;
-    logic [7:0] control, read_buf, fetched;
-    logic [5:0] wr_wait, rd_wait;
+    logic [15:0] latch_addr;
+    logic [16:0] wr_ptr, rd_ptr;
+    logic [17:0] length;
+    logic [7:0] control, read_buf, fetched, write_buf;
+    logic [1:0] wr_left, rd_left;
+    logic [3:0] rd_setup;
     logic [3:0] speed, prescale;
+    logic [4:0] slot_index;
     logic [24:0] fraction;
-    logic playing, low_nibble, final_sample;
-    logic [3:0] saved_low;
+    logic playing, running, stopping;
     logic signed [11:0] predictor;
     logic [5:0] step_index;
 
@@ -30,36 +32,54 @@ module pce_adpcm (
     wire port_write = sel && we && addr == 4'ha;
     wire set_control = sel && we && addr == 4'hd;
     wire soft_reset = set_control && wdata[7];
-    assign dma_ready = wr_wait == 0 && !control[7] &&
+    assign dma_ready = wr_left == 0 && !control[7] &&
                        !port_write && !port_read && !set_control;
     wire push = (port_write && !control[7]) || dma_push;
     wire fetch = port_read && !control[7];
 
-    // Accumulate at 32 kHz. A period lasts (16 - speed) ticks.
+    // The sample clock free-runs through resets of the ADPCM controller.
+    // A sample period contains 18 groups of (16 - speed) memory slots.
     localparam logic [24:0] MASTER = 25'd21477270;
-    wire tick = ce && fraction >= MASTER - 25'd32000;
-    wire sample_tick = tick && prescale == 0;
-    wire decode = playing && sample_tick && !set_control && !fetch;
-    wire pop = fetch || (decode && low_nibble);
-    wire load_rd = set_control && wdata[3] && !control[3];
-    wire load_wr = set_control && wdata[1] && !control[1];
+    wire slot = ce && fraction >= MASTER - 25'd576000;
+    wire tick = slot && prescale == 0;
+    wire sample_tick = tick && slot_index == 0;
+    wire run_sample = control[5] && !(control[6] && end_irq);
+    wire decode = running && sample_tick && run_sample;
+    wire store = slot && wr_left != 0;
+    wire read_half = slot && rd_left != 0 && rd_setup == 0 && !store && !decode;
+    wire counted = store || read_half || decode;
+    wire [16:0] base = {latch_addr, 1'b0};
+    wire [3:0] nibble = rd_ptr[0] ? fetched[3:0] : fetched[7:4];
 
-    // A read of $180A returns the last completed fetch. Issue the next
-    // synchronous RAM read early so a burst can still retire a byte/clock.
-    always_comb begin
-        next_rd = rd_ptr;
-        if (pop)
-            next_rd = rd_ptr + 16'd1;
-        if (load_rd)
-            next_rd = latch_addr - {15'b0, !wdata[2]};
-        if (reset || soft_reset)
-            next_rd = 0;
-    end
+    // Keep the byte array synchronous. Separate byte enables allow either
+    // nibble to be updated without a read-modify-write.
+    wire [3:0] part = wr_left == 2 ? write_buf[7:4] : write_buf[3:0];
     always_ff @(posedge clk) begin
-        if (!reset && push)
-            ram[wr_ptr] <= dma_push ? dma_data : wdata;
-        fetched <= ram[next_rd];
-        rd_ptr <= next_rd;
+        if (!reset && store) begin
+            if (wr_ptr[0])
+                ram[wr_ptr[16:1]][3:0] <= part;
+            else
+                ram[wr_ptr[16:1]][7:4] <= part;
+        end
+        fetched <= ram[rd_ptr[16:1]];
+    end
+
+    // Pointer strobes act on falling hold edges. The read latch takes
+    // the previous select, whereas the write latch takes the new select.
+    always_ff @(posedge clk) begin
+        if (reset || soft_reset) begin
+            rd_ptr <= 0;
+            wr_ptr <= 0;
+        end else begin
+            if ((decode || read_half) && !control[2])
+                rd_ptr <= control[3] ? base : rd_ptr + 1'b1;
+            if (store && !control[0])
+                wr_ptr <= control[1] ? base : wr_ptr + 1'b1;
+            if (set_control && control[2] && !wdata[2])
+                rd_ptr <= (control[3] ? base : rd_ptr) + {16'b0, !wdata[3]};
+            if (set_control && control[0] && !wdata[0])
+                wr_ptr <= wdata[1] ? base : wr_ptr + 1'b1;
+        end
     end
 
     // OKI step size = floor(16 * 1.1^index). Only integer shifts enter
@@ -119,7 +139,7 @@ module pce_adpcm (
         endcase
     endfunction
 
-    wire [3:0] code = low_nibble ? saved_low : fetched[7:4];
+    wire [3:0] code = nibble;
     wire [11:0] step = step_size(step_index);
     wire [11:0] delta = (step >> 3) + (code[0] ? step >> 2 : 12'd0)
                       + (code[1] ? step >> 1 : 12'd0) + (code[2] ? step : 12'd0);
@@ -127,77 +147,106 @@ module pce_adpcm (
     wire signed [13:0] decoded = {{2{predictor[11]}}, predictor} +
                                  (code[3] ? -diff : diff);
     wire [5:0] raised_index = step_index + {3'b0, code[1:0], 1'b0} + 6'd2;
-    assign half_irq = playing && length <= 17'd32768 && !end_irq;
-    assign audio = (playing || final_sample) ? {predictor, 4'b0} : 16'sd0;
+    assign audio = playing ? {predictor, 4'b0} : 16'sd0;
 
     always_comb begin
         case (addr)
             4'ha: rdata = read_buf;
-            4'hc: rdata = {|rd_wait, 3'b000, playing, |wr_wait, 1'b0, !playing};
+            4'hc: rdata = {|rd_left, 3'b000, playing, |wr_left, 1'b0, end_irq};
             4'hd: rdata = control;
             default: rdata = 8'hff;
         endcase
     end
 
+    wire hold_length = set_control ? wdata[4] : control[4];
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            speed <= 0;
+            fraction <= 0;
+            slot_index <= 0;
+            prescale <= 0;
+        end else begin
+            if (sel && we && addr == 4'he)
+                speed <= wdata[3:0];
+            if (ce)
+                fraction <= fraction + 25'd576000 - (slot ? MASTER : 25'd0);
+            if (slot)
+                prescale <= tick ? ~speed : prescale - 1'b1;
+            if (tick)
+                slot_index <= sample_tick ? 5'd17 : slot_index - 1'b1;
+        end
+    end
+
     always_ff @(posedge clk) begin
         if (reset || soft_reset) begin
-            wr_ptr <= 0;
             latch_addr <= 0;
-            length <= 0;
             control <= reset ? 8'h00 : 8'h80;
-            wr_wait <= 0;
-            rd_wait <= 0;
-            if (reset) begin
-                read_buf <= 0;
-                speed <= 0;
-            end
-            playing <= 0;
+            wr_left <= 0;
+            rd_left <= 0;
+            rd_setup <= 0;
+            read_buf <= 0;
+            write_buf <= 0;
+            length <= 0;
+            half_irq <= 0;
             end_irq <= 0;
-            fraction <= 0;
-            prescale <= 0;
-            low_nibble <= 0;
-            saved_low <= 0;
+            playing <= 0;
+            running <= 0;
+            stopping <= 0;
             predictor <= 0;
             step_index <= 0;
-            final_sample <= 0;
         end else begin
-            if (sel && we) begin
-                case (addr)
-                    4'h8: latch_addr[7:0] <= wdata;
-                    4'h9: latch_addr[15:8] <= wdata;
-                    4'he: speed <= wdata[3:0];
-                    default: ;
-                endcase
-            end
-
-            if (ce) begin
-                if (wr_wait != 0) wr_wait <= wr_wait - 1'b1;
-                if (rd_wait != 0) rd_wait <= rd_wait - 1'b1;
-                fraction <= fraction + 25'd32000 - (tick ? MASTER : 25'd0);
-                if (tick)
-                    prescale <= sample_tick ? ~speed : prescale - 1'b1;
-                if (sample_tick)
-                    final_sample <= 0;
-            end
+            if (set_control) control <= wdata;
+            if (sel && we && addr == 8) latch_addr[7:0] <= wdata;
+            if (sel && we && addr == 9) latch_addr[15:8] <= wdata;
+            if (store) wr_left <= wr_left - 1'b1;
             if (push) begin
-                wr_wait <= 6'd33;
-                wr_ptr <= wr_ptr + 16'd1;
+                write_buf <= dma_push ? dma_data : wdata;
+                wr_left <= 2;
+            end
+            if (ce && rd_setup != 0)
+                rd_setup <= rd_setup - 1'b1;
+            if (read_half) begin
+                // The host can see the new high nibble before the low
+                // nibble arrives, even though read busy is still asserted.
+                if (rd_left == 2) read_buf[7:4] <= nibble;
+                else read_buf[3:0] <= nibble;
+                rd_left <= rd_left - 1'b1;
+            end
+            // Allow four fast CPU cycles for read setup, then two slots.
+            // A second request before completion sees the shift register
+            // but cannot reserve another pair of slots.
+            if (fetch && rd_left == 0) begin
+                rd_left <= 2;
+                rd_setup <= 12;
+            end
+
+            // Both flags sample the count before the nibble is consumed.
+            // Zero underflows once, then the end latch inhibits subtraction.
+            if (counted)
+                half_irq <= length < 18'h10000;
+            if (hold_length) begin
+                length <= {1'b0,base};
                 end_irq <= 0;
-            end
-            if (fetch) begin
-                rd_wait <= 6'd57;
-                read_buf <= fetched;
+                if (sel && we && addr == 8) length[8:1] <= wdata;
+                if (sel && we && addr == 9) length[16:9] <= wdata;
+            end else if (counted) begin
+                if (length == 0) end_irq <= 1;
+                if (store) length <= length + 1'b1;
+                else if (!end_irq) length <= length - 1'b1;
             end
 
-            // Concurrent DMA and playback leave the byte count unchanged.
-            if (push && !pop && length < 17'd65536)
-                length <= length + 1'b1;
-            if (pop && !push && length != 0)
-                length <= length - 1'b1;
-
+            if (sample_tick) begin
+                running <= run_sample;
+                stopping <= !run_sample && !running;
+                if (run_sample) playing <= 1;
+                if (!running) begin
+                    predictor <= 0;
+                    step_index <= 0;
+                end
+            end
+            if (tick && slot_index == 9 && stopping)
+                playing <= 0;
             if (decode) begin
-                if (!low_nibble) saved_low <= fetched[3:0];
-                low_nibble <= !low_nibble;
                 if (decoded > 14'sd2047)
                     predictor <= 12'sh7ff;
                 else if (decoded < -14'sd2048)
@@ -208,35 +257,6 @@ module pce_adpcm (
                     step_index <= raised_index > 48 ? 6'd48 : raised_index;
                 else if (step_index != 0)
                     step_index <= step_index - 1'b1;
-
-                if (low_nibble && !push && length == 1) begin
-                    end_irq <= 1;
-                    if (control[6]) begin
-                        playing <= 0;
-                        control[5] <= 0;
-                        final_sample <= 1;
-                    end
-                end
-            end
-
-            if (set_control) begin
-                control <= wdata;
-                playing <= wdata[5];
-                if (load_wr)
-                    wr_ptr <= latch_addr - {15'b0, !wdata[0]};
-                if (wdata[4]) begin
-                    length <= {latch_addr == 0, latch_addr};
-                    end_irq <= 0;
-                end
-                if (!wdata[5] || !playing) begin
-                    end_irq <= 0;
-                    low_nibble <= 0;
-                    step_index <= 0;
-                    predictor <= 0;
-                    fraction <= 0;
-                    prescale <= ~speed;
-                    final_sample <= 0;
-                end
             end
         end
     end
