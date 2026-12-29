@@ -7,7 +7,7 @@ module pce_video #(parameter bit SINGLE_READ_VRAM = 0) (
     input  logic [10:0] addr,
     input  logic [7:0] wdata,
     output logic [7:0] rdata,
-    output logic irq, pixel_ce, hsync, vsync, de,
+    output logic irq, stall, pixel_ce, hsync, vsync, de,
     output logic [8:0] grb
 );
     logic [1:0] rate;
@@ -16,6 +16,19 @@ module pce_video #(parameter bit SINGLE_READ_VRAM = 0) (
     logic [10:0] master_x;
     logic [9:0] dot;
     logic [8:0] line;
+    logic [8:0] frame_end;
+    wire last_line = line == frame_end;
+    // The local scan counter starts at VSYNC. The VCE frame counter
+    // leads it by two lines. FL has two sampling points per frame.
+    always_ff @(posedge clk) begin
+        if (reset) frame_end <= 261;
+        else if (ce && master_x == 28) begin
+            if (line == 257)
+                frame_end <= long_frame ? 262 : 261;
+            else if (line == 258 && frame_end == 262 && !long_frame)
+                frame_end <= 263;
+        end
+    end
     wire start_line = ce && master_x == 0;
     wire end_line = ce && master_x == 1364;
     wire draw = ce && phase >= last_phase;
@@ -38,7 +51,7 @@ module pce_video #(parameter bit SINGLE_READ_VRAM = 0) (
             phase <= 0;
             master_x <= 0;
             dot <= 0;
-            if (line >= (long_frame ? 9'd262 : 9'd261))
+            if (last_line)
                 line <= 0;
             else
                 line <= line + 1'b1;
@@ -93,18 +106,19 @@ module pce_video #(parameter bit SINGLE_READ_VRAM = 0) (
 
     logic [8:0] color1, color2;
     logic [7:0] data1, data2;
-    logic active1, active2, irq1, irq2;
+    logic active1, active2, irq1, irq2, stall1, stall2;
+    assign stall = !addr[10] && ((device == 0 && stall1) || (device == 2 && stall2));
     logic [9:0] xpos1, xpos2;
     pce_vdc #(.SINGLE_READ_VRAM(SINGLE_READ_VRAM)) first (
-        .clk, .reset, .ce, .draw, .start_line, .end_line, .dot, .line,
+        .clk, .reset, .ce, .draw, .start_line, .end_line, .last_line, .dot, .line, .last_phase,
         .sel(sel && !addr[10] && device == 0), .we, .addr(addr[1:0]),
-        .wdata, .rdata(data1), .irq(irq1), .color(color1), .active(active1),
+        .wdata, .rdata(data1), .irq(irq1), .stall(stall1), .color(color1), .active(active1),
         .xpos(xpos1)
     );
     pce_vdc #(.SINGLE_READ_VRAM(SINGLE_READ_VRAM)) second (
-        .clk, .reset, .ce, .draw, .start_line, .end_line, .dot, .line,
+        .clk, .reset, .ce, .draw, .start_line, .end_line, .last_line, .dot, .line, .last_phase,
         .sel(sel && !addr[10] && device == 2), .we, .addr(addr[1:0]),
-        .wdata, .rdata(data2), .irq(irq2), .color(color2), .active(active2),
+        .wdata, .rdata(data2), .irq(irq2), .stall(stall2), .color(color2), .active(active2),
         .xpos(xpos2)
     );
     assign irq = irq1 || (sgx && irq2);
