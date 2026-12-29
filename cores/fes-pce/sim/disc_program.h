@@ -33,7 +33,7 @@ inline std::vector<uint8_t> disc_program() {
     write(0x1000,2); copy(0x1000,0x600d);
     write(0x1000,3); copy(0x1000,0x600e);
     write(0x080f,0xa6);
-    // TII from an internal port returns zero without updating the latch.
+    // TII from an internal port returns zero but latches the pad value.
     code.insert(code.end(), {0x73,0x00,0x10,0x0f,0x60,1,0});
     copy(0x0800,0x6010);
     // Reads of the external CD interface and block writes still work.
