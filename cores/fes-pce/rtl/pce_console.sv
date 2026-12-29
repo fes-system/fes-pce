@@ -39,9 +39,9 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
     wire sysram_sel = cd && bank >= 8'h68 && bank < 8'h88;
     wire rom_sel = !bank[7] && !sysram_sel;
     assign rom_req = !reset && valid && !we && rom_sel;
-    logic video_waited;
+    logic video_waited, video_stall;
     wire video_cycle = valid && io && port_id < 2;
-    wire ready = (!rom_req || rom_ready) && (!video_cycle || video_waited);
+    wire ready = (!rom_req || rom_ready) && (!video_cycle || (video_waited && !video_stall));
     wire step = ce;
 
     // CPU can select master/3 or master/12. The timer is always based on
@@ -58,7 +58,7 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
     // side-effecting reads or the immediate ST0/ST1/ST2 writes.
     always_ff @(posedge clk) begin
         if (reset) video_waited <= 0;
-        else if (cpu_ce) video_waited <= video_cycle && !video_waited;
+        else if (cpu_ce) video_waited <= video_cycle && !transfer;
     end
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -223,7 +223,7 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
     pce_video #(.SINGLE_READ_VRAM(SINGLE_READ_VRAM)) video (
         .clk, .reset, .ce(step), .sgx, .st_imm(vdc_direct),
         .sel(transfer && io && port_id < 2), .we, .addr(addr[10:0]), .wdata,
-        .rdata(video_q), .irq(video_irq), .pixel_ce, .hsync, .vsync, .de, .grb
+        .rdata(video_q), .irq(video_irq), .stall(video_stall), .pixel_ce, .hsync, .vsync, .de, .grb
     );
     logic signed [15:0] psg_l, psg_r, cd_l, cd_r;
     pce_psg psg (
