@@ -34,7 +34,6 @@ module pce_cd #(
     wire mask_write = wr && addr == 2;
     logic [7:0] mask, reset_reg, host_byte;
     logic [2:0] select_bits;
-    logic [6:0] bram_reg;
     logic meter_channel;
     logic [15:0] meter;
     wire cancel = reset || toc_we || reset_reg[1] || (wr && addr == 4 && wdata[1]);
@@ -101,6 +100,7 @@ module pce_cd #(
     logic [10:0] offset;
     logic [7:0] buffered;
     logic [7:0] dma, adpcm_data;
+    logic [9:0] dma_tail;
     logic dma_ready, adpcm_half, adpcm_end;
     logic signed [15:0] adpcm;
     wire dma_push = ce && phase == DATA_IN && request_bit && |dma[1:0] &&
@@ -190,10 +190,102 @@ module pce_cd #(
     assign audio_sector = playing && request;
     assign sector_ready = request && (!playing || !sample_ready);
 
-    wire [7:0] irq_status = {1'b0, data_phase, transfer_done || end_mark,
-                             playing || paused || phase == FILL || phase == DATA_IN,
+    // The subcode clock is independent of audio output and the command
+    // bus. Reconstruct position Q for the index-1 TOC supplied by the host.
+    // The serial CRC covers the 80 payload bits, MSB first, excluding sync.
+    logic [24:0] sub_fraction;
+    logic [6:0] sub_index;
+    logic [7:0] sub_byte;
+    logic sub_pending;
+    logic [79:0] q_bits;
+    logic [15:0] q_crc;
+    logic [6:0] position_track;
+    logic [21:0] position_entry;
+    logic [20:0] relative_frames, absolute_frames;
+    logic [7:0] relative_min, relative_sec, absolute_min, absolute_sec;
+    wire sub_tick = ce && sub_fraction >= 25'd21477270 - 25'd7350;
+    wire [23:0] relative_msf = {relative_min, relative_sec, bcd(relative_frames[6:0])};
+    wire [23:0] absolute_msf = {absolute_min, absolute_sec, bcd(absolute_frames[6:0])};
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            position_track <= 0;
+            position_entry <= 0;
+        end else if (scan_track != 0 && candidate_track == scan_track &&
+                     (candidate[20:0] <= lba || scan_track == 1)) begin
+            position_track <= candidate_track;
+            position_entry <= candidate;
+        end
+    end
+
+    // Convert by repeated subtraction between frames. Even a full-length
+    // disc takes fewer clocks than one subcode byte.
+    always_ff @(posedge clk) begin
+        if (reset || (sub_tick && sub_index == 97)) begin
+            absolute_frames <= reset ? 21'd150 : lba + 21'd150;
+            relative_frames <= reset || lba < position_entry[20:0] ?
+                               21'd0 : lba - position_entry[20:0];
+            absolute_min <= 0;
+            absolute_sec <= 0;
+            relative_min <= 0;
+            relative_sec <= 0;
+        end else if (ce) begin
+            if (absolute_frames >= 4500) begin
+                absolute_frames <= absolute_frames - 21'd4500;
+                absolute_min <= bcd_inc(absolute_min);
+            end else if (absolute_frames >= 75) begin
+                absolute_frames <= absolute_frames - 21'd75;
+                absolute_sec <= bcd_inc(absolute_sec);
+            end
+            if (relative_frames >= 4500) begin
+                relative_frames <= relative_frames - 21'd4500;
+                relative_min <= bcd_inc(relative_min);
+            end else if (relative_frames >= 75) begin
+                relative_frames <= relative_frames - 21'd75;
+                relative_sec <= bcd_inc(relative_sec);
+            end
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            sub_fraction <= 0;
+            sub_index <= 0;
+            sub_pending <= 0;
+            sub_byte <= 0;
+            q_crc <= 0;
+            q_bits <= 0;
+        end else begin
+            if (ce)
+                sub_fraction <= sub_fraction + 25'd7350 - (sub_tick ? 25'd21477270 : 25'd0);
+            if (rd && addr == 7) sub_pending <= 0;
+            if (sub_tick) begin
+                sub_pending <= 1;
+                sub_index <= sub_index == 97 ? 0 : sub_index + 1'b1;
+                if (sub_index == 0) begin
+                    sub_byte <= 8'h1f;
+                    q_bits <= {position_entry[21] ? 8'h41 : 8'h01,
+                               bcd(position_track), 8'h01, relative_msf, 8'h00, absolute_msf};
+                    q_crc <= 0;
+                end else if (sub_index == 1)
+                    sub_byte <= 8'hfd;
+                else if (sub_index < 82) begin
+                    sub_byte <= {1'b0,q_bits[79],6'd0};
+                    q_bits <= {q_bits[78:0],1'b0};
+                    q_crc <= {q_crc[14:0],1'b0} ^
+                             (q_bits[79] ^ q_crc[15] ? 16'h1021 : 16'h0000);
+                end else begin
+                    sub_byte <= {1'b0,!q_crc[15],6'd0};
+                    q_crc <= {q_crc[14:0],1'b0};
+                end
+            end
+        end
+    end
+
+    wire status_phase = phase == STATUS || phase == MESSAGE;
+    wire [7:0] irq_status = {1'b0, data_phase, transfer_done || end_mark || status_phase,
+                             sub_pending,
                              adpcm_end, adpcm_half, meter_channel, 1'b1};
-    assign irq = |(irq_status & mask & 8'h6c);
+    assign irq = |(irq_status & mask & 8'h7c);
     always_comb begin
         case (phase)
             DATA_IN: scsi_data = buffered;
@@ -212,7 +304,7 @@ module pce_cd #(
             10'h004: rdata = reset_reg;
             10'h005: rdata = meter[7:0];
             10'h006: rdata = meter[15:8];
-            10'h007: rdata = {bram_enable, bram_reg};
+            10'h007: rdata = sub_byte;
             10'h00a, 10'h00c, 10'h00d: rdata = adpcm_data;
             10'h00b: rdata = dma;
             10'h0c1: rdata = SUPER_CD ? 8'haa : 8'hff;
@@ -229,7 +321,6 @@ module pce_cd #(
             host_byte <= 0;
             mask <= 0;
             bram_enable <= 0;
-            bram_reg <= 0;
             select_bits <= 0;
             meter_channel <= 0;
             meter <= 0;
@@ -244,7 +335,6 @@ module pce_cd #(
                     10'h005: meter <= meter_channel ? pcm_r : pcm_l;
                     10'h007: begin
                         if (wdata[7]) bram_enable <= 1;
-                        bram_reg <= wdata[6:0];
                     end
                     default: ;
                 endcase
@@ -307,6 +397,7 @@ module pce_cd #(
             sectors_left <= 0;
             frame_delay <= 0;
             dma <= 0;
+            dma_tail <= 0;
             probe <= 0;
             snapshot <= 0;
             remaining <= 0;
@@ -366,7 +457,16 @@ module pce_cd #(
             end
 
             if (ce && frame_delay != 0) frame_delay <= frame_delay - 1'b1;
-            if (wr && addr == 11) dma <= wdata;
+            // Bit zero covers one sector. Allow the last byte to settle
+            // before releasing it. Bit one stays set until software stops it.
+            if (ce && dma_tail != 0) begin
+                dma_tail <= dma_tail - 1'b1;
+                if (dma_tail == 1) dma[0] <= 0;
+            end
+            if (wr && addr == 11) begin
+                dma <= wdata;
+                dma_tail <= 0;
+            end
             if (select_drive) begin
                 transfer_done <= 0;
                 end_mark <= 0;
@@ -400,14 +500,16 @@ module pce_cd #(
                     if (advance && cmd_index == last_cmd_index) begin
                         phase <= STATUS;
                         if (opcode == 8'h03) begin // REQUEST SENSE
-                            reply <= {8'h70, 8'h00, sense_key, 32'd0, 8'd10,
-                                      32'd0, sense_code, 40'd0};
-                            reply_count <= arg4 > 18 ? 5'd18 : arg4[4:0];
+                            // The console drive has a ten-byte sense block.
+                            // The additional code occupies its last byte.
+                            reply <= {8'h70, 8'h00, sense_key, 32'd0, 8'd2,
+                                      8'h00, sense_code, 64'd0};
+                            reply_count <= arg4 > 10 ? 5'd10 : arg4[4:0];
                             if (arg4 != 0) phase <= REPLY;
                             sense_key <= 0;
                             sense_code <= 0;
                         end else if (last_track == 0) begin
-                            check_condition(8'h02, 8'h3a); // no medium
+                            check_condition(8'h02, 8'h0b); // no medium
                         end else case (opcode)
                             8'h00: ; // TEST UNIT READY
                             8'h08: begin // READ(6)
@@ -473,19 +575,20 @@ module pce_cd #(
                             8'hde: case (arg1) // GET DIRECTORY
                                 0: begin
                                     reply <= {8'h01, bcd(last_track), 128'd0};
-                                    reply_count <= 2;
+                                    reply_count <= 4;
                                     phase <= REPLY;
                                 end
                                 1: begin
+                                    directory_data <= 0;
                                     format_msf(leadout + 21'd150);
-                                    reply_count <= 3;
+                                    reply_count <= 4;
                                 end
                                 2: begin
-                                    if (!track_valid && arg2 != 8'haa)
-                                        check_condition(8'h05, 8'h24);
+                                    if (!track_valid || arg2 == 0)
+                                        check_condition(8'h05, 8'h21);
                                     else begin
-                                        format_msf((arg2 == 8'haa ? leadout : entry[20:0]) + 21'd150);
-                                        directory_data <= arg2 == 8'haa || entry[21];
+                                        format_msf(entry[20:0] + 21'd150);
+                                        directory_data <= entry[21];
                                         reply_count <= 4;
                                     end
                                 end
@@ -539,11 +642,11 @@ module pce_cd #(
                 DATA_IN: if (consume) begin
                     offset <= next_offset;
                     if (&offset) begin
+                        if (dma_push && dma[0]) dma_tail <= 10'd528;
                         sectors_left <= sectors_left - 1'b1;
                         if (sectors_left == 1) begin
                             phase <= STATUS;
                             transfer_done <= 1;
-                            dma[1:0] <= 0;
                         end else begin
                             lba <= lba + 1'b1;
                             scan_track <= last_track;

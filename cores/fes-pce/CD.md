@@ -67,14 +67,14 @@ To read one sector at LBA 7, follow this sequence.
 
 | Command | Model |
 | --- | --- |
-| $00, $03 | TEST UNIT READY and REQUEST SENSE. The latter returns up to 18 bytes, limited by byte 4. |
+| $00, $03 | TEST UNIT READY and REQUEST SENSE. The latter returns up to 10 bytes, limited by byte 4. |
 | $08 | READ(6) takes a 21-bit LBA from bytes 1–3 and a sector count from byte 4. Zero selects 256 sectors. |
 | $D8, $D9 | Cue/start and end control. Byte 9 bits 7–6 select binary LBA in bytes 3–5, BCD minute/second/frame in bytes 2–4, or BCD track in byte 2. Absolute time includes a 150-frame offset. A zero mode in byte 1 cues $D8. The $D9 modes 0–3 stop, loop, signal completion or play once. |
 | $DA, $DD | Pause and synthesized ten-byte subchannel Q response with status, track type, track, index 1 and relative and absolute times. |
-| $DE | Directory modes 0–2 return the first/last tracks, lead-out time, or track time and type. Track $AA selects lead-out. |
+| $DE | Directory modes 0–2 return the first/last tracks, lead-out time, or track time and type. All replies contain four bytes. Mode 2 rejects absent tracks with sense key 5 and code $21. |
 
 The active-high `irq` uses the enabled bits of $1803. Bit 6 signals data
-ready, bit 5 transfer or audio completion, bit 3 sample end and bit 2 sample
+ready, bit 5 status, message or audio completion, bit 4 subcode, bit 3 sample end and bit 2 sample
 buffer at or below 32 KiB during playback. Reading $1803 also locks backup
 RAM and toggles the channel selected for the PCM meter. Write $1805 to
 capture that channel and read $1805/$1806 for the signed sample. Write
@@ -86,16 +86,24 @@ and $18C6 when high and the Japanese values when low.
 
 ## ADPCM and audio
 
-Write $1808/$1809 to latch a 16-bit value. Pulse $180D with $03 to load
-the write pointer, $0C to load the read pointer or $10 to load the byte
-count. Return the control bits to zero between loads. The model uses
-$02 and $08 for the corresponding pointer minus one. The pointers wrap
-independently. A count of zero selects 65,536 bytes.
+Write $1808/$1809 to latch the address. Write $03, $02, $00 to $180D to
+set the write pointer. For the read pointer use $0C, $08, $00 in order.
+The falling hold edges differ. The read port uses the previous address
+select, then advances a nibble if the new select is clear. The write
+port uses the new select. During transfers either pointer can hold,
+reload or advance after each nibble.
 
 Use $180A for sample RAM. Discard the first read after a pointer change.
-$180C bits 7 and 2 report read and write busy. Set either low bit of $180B
-during a READ to route data into ADPCM RAM. The controller clears those
-bits on completion. DMA and playback can run together.
+Wait for $180C bit 7 (read) or bit 2 (write) to clear before the next
+access. DMA bit 0 of $180B transfers one sector and clears after the
+last byte. Bit 1 spans sectors and software clears it even after status.
+
+Bit 4 of $180D holds the nibble count at twice the latched address and
+clears the end flag. Before each nibble, a count below 65536 asserts
+the half flag. Zero latches the end flag. A write adds one and a read
+or playback subtracts one until the end flag was already set. Both
+flags can request interrupts simultaneously. Bit 0 of $180C reports
+the end flag independently of the playing state.
 
 Set $180E bits 3–0 to choose a rate of `32000 / (16 - value)` samples/s.
 Set $180D bit 5 to start high-nibble-first playback and bit 6 for automatic
@@ -115,7 +123,9 @@ It does not establish System Card compatibility, game compatibility,
 analog fidelity or operation on physical hardware.
 
 The model omits mechanical seek delays, damaged-media recovery, index-0
-pregaps, raw subcode, subcode interrupts and exact analog filtering.
+pregaps, raw subcode and exact analog filtering. The byte stream at
+$1807 reconstructs index-1 position Q from the TOC at 7350 bytes/s.
+Reading it acknowledges bit 4 of $1803. Writing still controls backup RAM.
 Pausing and resuming repeats the current sector. Control-bit edge cases,
 ADPCM read/write delays and interrupt thresholds, and meter and fader
 timing still need hardware comparison.
