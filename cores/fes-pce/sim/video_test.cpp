@@ -417,7 +417,8 @@ void sprites() {
 void supergrafx() {
     Video v(true);
     require(v.read(0x18) == 255 && v.read(0x29) == 0x11, "VPC reset decode");
-    v.write(0xe, 1);
+    v.write(0xe, 0xff);
+    require(v.read(0xe) == 1, "VPC target readback");
     v.write(0, 0, true);
     v.write(2, 0x34, true);
     v.write(3, 0x12, true);

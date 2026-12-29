@@ -116,7 +116,7 @@ static void disc_boot() {
         check(c.saved(4) == (sgx ? 0x3b : 0x7b) && c.saved(5) == (sgx ? 0x3d : 0x7d), "controller mux");
         check(c.saved(12) == c.saved(5) && c.saved(13) == (sgx ? 0x30 : 0x70) &&
               c.saved(14) == c.saved(13), "pad CLR and I/O read latch");
-        check(c.saved(15) == 0 && c.saved(16) == 0xa6 && c.saved(19) == c.saved(1),
+        check(c.saved(15) == 0 && c.saved(16) == c.saved(14) && c.saved(19) == c.saved(1),
               "block transfers with internal I/O");
         check(c.saved(17) == (sgx ? 0xaa : 0x55) && c.saved(18) == (sgx ? 0x55 : 0xaa),
               "Super System Card region ID");

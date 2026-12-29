@@ -86,6 +86,7 @@ module pce_video #(parameter bit SINGLE_READ_VRAM = 0) (
             3: priority_data = {6'd0,win1[9:8]};
             4: priority_data = win2[7:0];
             5: priority_data = {6'd0,win2[9:8]};
+            6: priority_data = {7'd0,target};
             default: priority_data = 0;
         endcase
     end
