@@ -47,6 +47,7 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
     // CPU can select master/3 or master/12. The timer is always based on
     // master/3, and PSG samples step at master/6.
     logic [1:0] prescale, slow;
+    logic psg_phase;
     wire cpu_base = prescale == 2;
     wire cpu_ce = step && cpu_base && (fast || slow == 3);
     wire transfer = cpu_ce && ready && valid && !reset;
@@ -63,9 +64,13 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
         if (reset) begin
             prescale <= 0;
             slow <= 0;
+            psg_phase <= 0;
         end else if (step) begin
             prescale <= cpu_base ? 0 : prescale + 1'b1;
-            if (cpu_base) slow <= slow + 1'b1;
+            if (cpu_base) begin
+                slow <= fast ? 0 : slow + 1'b1;
+                psg_phase <= !psg_phase;
+            end
         end
     end
 
@@ -110,11 +115,13 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
     wire [3:0] keys = joy[1] ? 4'h0 : joy[0] ? ~pad[7:4] : ~pad[3:0];
     logic [6:0] reload, timer;
     logic [9:0] divider;
-    logic timer_on, timer_pending;
-    logic [2:0] irq_mask;
+    logic timer_on, timer_pending, underflow;
+    logic [1:0] unit_end;
+    logic [2:0] stop_irq_delay;
+    logic [2:0] irq_mask, sampled_mask;
     logic video_irq, cd_irq;
     wire [2:0] pending = {timer_pending, video_irq, cd && cd_irq};
-    wire [2:0] irq = pending & ~irq_mask;
+    wire [2:0] irq = pending & ~sampled_mask;
     logic [7:0] latch;
 
     always_ff @(posedge clk) begin
@@ -122,30 +129,56 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
             joy <= 0;
             timer <= 0;
             timer_on <= 0;
+            stop_irq_delay <= 0;
+            unit_end <= 0;
+            underflow <= 0;
             reload <= 0;
             divider <= 0;
             timer_pending <= 0;
             irq_mask <= 0;
+            sampled_mask <= 0;
             latch <= 0;
         end else begin
-            if (timer_on && step && cpu_base) begin
+            // The CPU samples the mask before the final write cycle.
+            if (cpu_ce) sampled_mask <= irq_mask;
+            if (step && cpu_base && stop_irq_delay != 0) begin
+                stop_irq_delay <= stop_irq_delay - 1'b1;
+                if (stop_irq_delay == 1) timer_pending <= 1;
+            end
+            // The first decrement is visible on read cycle 1027.
+            // Underflow exposes $7f for one tick before reload and IRQ.
+            if (step && cpu_base && timer_on) begin
                 divider <= divider + 1'b1;
-                if (&divider) begin
-                    if (timer == 0) timer_pending <= 1;
-                    timer <= timer == 0 ? reload : timer - 1'b1;
+                unit_end <= {unit_end[0], &divider};
+                if (unit_end[1]) begin
+                    timer <= timer - 1'b1;
+                    underflow <= timer == 0;
+                end
+                if (underflow) begin
+                    timer <= reload;
+                    timer_pending <= 1;
+                    underflow <= 0;
                 end
             end
             // The on-chip I/O buffer follows both reads and writes. Block
-            // source reads of these ports return zero and leave it alone.
-            if (transfer && internal_io && !block_read)
+            // reads update the buffer even though the CPU copies zero.
+            if (transfer && internal_io)
                 latch <= we ? wdata : rdata;
             if (io_wr) begin
                 case (port_id)
                     3: if (!addr[0]) reload <= wdata[6:0];
                        else begin
                            timer_on <= wdata[0];
+                           // Stopping in the latter half completes the
+                           // current unit, with a delayed interrupt on zero.
+                           if (!wdata[0] && timer_on && (divider[9] || |unit_end)) begin
+                               timer <= timer - 1'b1;
+                               if (timer == 0) stop_irq_delay <= 4;
+                           end
                            if (wdata[0] && !timer_on) begin
                                timer <= reload;
+                               unit_end <= 0;
+                               underflow <= 0;
                                divider <= 0;
                            end
                        end
@@ -168,8 +201,7 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
         if (wram_sel) rdata = ram_q;
         if (backup_sel && bram_enable) rdata = save_out;
         if (sysram_sel) rdata = sysram_q;
-        if (internal_io && block_read) rdata = 0;
-        else if (io) case (port_id)
+        if (io) case (port_id)
             0,1: rdata = video_q;
             2: rdata = latch;
             3: rdata = {latch[7], timer};
@@ -186,7 +218,7 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
 
     pce_cpu cpu (
         .clk, .reset, .ce(cpu_ce), .ready(ready), .irq1(irq[1]), .irq2(irq[0]),
-        .irq_timer(irq[2]), .nmi(1'b0), .addr, .rdata, .wdata, .we, .valid, .fast, .vdc_direct, .block_read
+        .irq_timer(irq[2]), .nmi(1'b0), .addr, .rdata(internal_io && block_read ? 8'h00 : rdata), .wdata, .we, .valid, .fast, .vdc_direct, .block_read
     );
     pce_video #(.SINGLE_READ_VRAM(SINGLE_READ_VRAM)) video (
         .clk, .reset, .ce(step), .sgx, .st_imm(vdc_direct),
@@ -195,7 +227,7 @@ module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
     );
     logic signed [15:0] psg_l, psg_r, cd_l, cd_r;
     pce_psg psg (
-        .clk, .reset, .tick(step && cpu_base && slow[0]),
+        .clk, .reset, .tick(step && cpu_base && psg_phase),
         .wr(io_wr && port_id == 2), .addr(addr[3:0]), .wdata,
         .left(psg_l), .right(psg_r)
     );
