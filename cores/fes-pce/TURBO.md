@@ -151,6 +151,31 @@ all 55 entries and separated the optional hardware checks.
 | Fail | 15 | 25, 32–34, 39–40, 42–43, 47–50, 53–55 |
 | Arcade Card absent | 3 | 44–46 |
 
+The DE25 CD rerun on `52fb785` used the same admitted package and
+the local System Card and test cue described below. The raw 256 × 224
+summary at capture 59 showed **37 pass, 18 fail**, up from **8/55**.
+It reported no Arcade Card. The hardware totals include the three
+hardware skips in the fail column. The kit summary only reports totals
+by category. Individual failing IDs above come from simulation.
+
+| DE25 CD category | Pass | Fail |
+|---|---:|---:|
+| Registers | 5 | 0 |
+| ADPCM memory | 9 | 0 |
+| ADPCM playback | 10 | 0 |
+| ADPCM transfer | 3 | 1 |
+| Commands | 3 | 7 |
+| Data | 4 | 2 |
+| CD audio | 1 | 6 |
+| Sound and subcode | 2 | 6 |
+| Arcade Card absent | 0 | 3 |
+| Total | 37 | 18 |
+
+**CD restore failed.** The package list and menu returned and the
+boot ID stayed unchanged. The active software bundle differed from the
+baseline (`after_bundle`, 20/21 checks passed). The raw summary documents
+the diagnostic run only. DE25 CD qualification remains open.
+
 The DE25 ISO adapter exposes one data track. Raw-sector simulation and
 kit results therefore have different media coverage. The CD score and
 three visual cartridges are separate from the 256 cartridge groups.
