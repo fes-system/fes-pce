@@ -22,10 +22,13 @@ complete frame after the hold. It also checks the case where a sample
 is due immediately after the command. These checks are separate from
 the 55 disc groups.
 
-DE25 verification is pending. The build of `9243831` stopped at
-TMC-20602 before a kit was claimed. The next port combines the ISO
-adapter change from `4826881` with the D9 fix. The last verified DE25
-CD score is **37/55** on `52fb785`.
+The same portable revision passed **256/256 groups** across the 14
+scored cartridges in simulation. The three visual ROMs are unscored.
+
+DE25 port `01c705f` combines this core with the ISO adapter change
+from `4826881`. Its hardware score is pending. The previous build of
+`9243831` stopped at TMC-20602 before a kit was claimed. The last
+verified DE25 CD score is **37/55** on `52fb785`.
 
 ## Reproduce the cartridge table
 
