@@ -24,9 +24,12 @@ module pce_cd #(
 );
     typedef enum logic [3:0] {
         FREE, COMMAND, FIND_TRACK, FORMAT_TIME, FILL, WAIT_FRAME,
-        DATA_IN, REPLY, STATUS, MESSAGE, PLAY_WAIT, SEEK, SPIN_UP, WAIT_Q
+        DATA_IN, REPLY, STATUS, MESSAGE, PLAY_WAIT, SEEK, SPIN_UP, WAIT_Q, SERVICE
     } phase_t;
     phase_t phase;
+    // A D9 service interval holds the sample clock like a seek, but
+    // dropping request would rewind the provider's partial sector.
+    wire hold_audio = phase == SEEK || phase == SERVICE;
 
     wire wr = sel && we;
     wire rd = sel && !we;
@@ -375,7 +378,7 @@ module pce_cd #(
             10'h000: rdata = {phase != FREE, request_bit, phase == MESSAGE,
                               phase == COMMAND || phase == STATUS || phase == MESSAGE,
                               phase != FREE && phase != COMMAND && phase != PLAY_WAIT &&
-                              phase != SEEK && phase != SPIN_UP, select_bits};
+                              !hold_audio && phase != SPIN_UP, select_bits};
             10'h001, 10'h008: rdata = scsi_data;
             10'h002: rdata = mask;
             10'h003: rdata = irq_status;
@@ -525,11 +528,11 @@ module pce_cd #(
             end
 
             // Hold the final sample through its full playback interval.
-            if (ce && phase != SEEK && (playing || pcm_l != 0 || pcm_r != 0))
+            if (ce && !hold_audio && (playing || pcm_l != 0 || pcm_r != 0))
                 fraction <= fraction + 25'd44100 - (pcm_tick ? MASTER : 25'd0);
             // The spindle keeps rotating across passes. Let the pickup
             // settle for at least one revolution before replaying.
-            if (ce && playing && phase != SEEK) begin
+            if (ce && playing && !hold_audio) begin
                 if (turn_left == 0) begin
                     turn_left <= outer_turn ? 23'd3221590 : 23'd3114203;
                     returning <= 0;
@@ -609,13 +612,13 @@ module pce_cd #(
                 // Selection takes ownership of the bus, not the audio
                 // transport. Position requests can preempt an outstanding
                 // play command without canceling the pending completion.
-                FREE, PLAY_WAIT, SEEK: if (select_drive) begin
+                FREE, PLAY_WAIT, SEEK, SERVICE: if (select_drive) begin
                     phase <= COMMAND;
                     failed <= 0;
                     cmd_index <= 0;
                 end else if ((audio_finished && play_mode == 2) || end_mark) begin
                     phase <= STATUS;
-                end else if (phase == SEEK && seek_delay == 0) begin
+                end else if (hold_audio && seek_delay == 0) begin
                     phase <= STATUS;
                 end
                 COMMAND: begin
@@ -708,7 +711,7 @@ module pce_cd #(
                                     else begin
                                         // Immediate mode still needs a controller service interval.
                                         seek_delay <= 20'd4295;
-                                        phase <= SEEK;
+                                        phase <= SERVICE;
                                     end
                                     q_delay <= 0;
                                     play_mode <= arg1[1:0];

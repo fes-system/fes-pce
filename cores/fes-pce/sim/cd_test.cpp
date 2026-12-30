@@ -445,6 +445,30 @@ void cdda() {
     command({0xd8,1,2,0x02,0x01,0,0,0,0,0x40});
     finish();
     CHECK(!cd.irq && cd.lba == 9001 && cd.request && cd.audio_sector);
+    // Change the end point halfway through a stereo pair. A request
+    // gap would restart the media provider at the first byte of the LBA.
+    cd.sector_valid = 1;
+    for (unsigned i = 0; i < 2; ++i) {
+        CHECK(cd.sector_ready);
+        cd.sector_data = stereo[i];
+        tick();
+    }
+    cd.sector_valid = 0;
+    command({0xd9,3,3,0,0,0,0,0,0,0x80});
+    for (unsigned i = 0; i < 4295; ++i) {
+        CHECK(cd.request && cd.audio_sector && cd.lba == 9001);
+        tick();
+    }
+    finish();
+    for (unsigned i = 2; i < 4; ++i) {
+        CHECK(cd.sector_ready);
+        cd.sector_data = stereo[i];
+        cd.sector_valid = 1;
+        tick();
+    }
+    cd.sector_valid = 0;
+    tick(488);
+    CHECK(cd.audio_l == 0x1234 && cd.audio_r == 0xfffe);
     command({0xda,0,0,0,0,0,0,0,0,0});
     finish();
     CHECK(!cd.request);
