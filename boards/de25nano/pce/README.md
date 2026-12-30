@@ -35,11 +35,17 @@ between two RAM banks for read-ahead. There is no read past the leadout.
   little-endian 32-bit directory. Word zero stores the track count in
   bits 31–24 and the exclusive leadout in bits 20–0. Words 1–99 store
   the index-1 LBA in bits 20–0 and the data flag in bit 31.
+  Bits 30–24 count that track's additional Q position records. Words
+  100–127 store up to 28 records in track order. Bit 31 is PRE, bits
+  30–24 hold the binary index, and bits 20–0 hold its starting LBA.
+  Emit each as the host's track 126/127 pair after its ordinary track.
+  A zero count preserves the previous track-only directory.
 * Each PCD sector starts at block `1 + 8 * LBA`. Fetch four blocks for
   2048 data bytes or five for 2352 audio bytes. Ignore the final 208 bytes
   of audio padding. CD-DA samples are signed little-endian stereo at
-  44.1 kHz. The host supplies silence in pregaps. The directory describes
-  index 1 only. See [CD limitations](../../../cores/fes-pce/CD.md#fidelity-and-references).
+  44.1 kHz. The host supplies silence in pregaps. The runtime and host must both support indexed CUE
+  sheets to transport the extra positions. The drive reports the PRE bit
+  in Q. It does not apply audio de-emphasis. See [CD limitations](../../../cores/fes-pce/CD.md#fidelity-and-references).
 
 The adapter runs its fixed PLL directly from the board clock from power-up.
 It depends on the FES shell holding RESET until the host asserts RUN and

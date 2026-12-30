@@ -21,17 +21,34 @@ module pce_sd_disc (
     input  logic [12:0] sd_addr,
     input  logic [15:0] sd_data
 );
-    typedef enum logic [2:0] {START, DIRECTORY, EMIT, READY, RECEIVE} state_t;
+    typedef enum logic [2:0] {START, DIRECTORY, EMIT, INDEX, ADDRESS, READY, RECEIVE} state_t;
     state_t state;
     // The verified runtime supplies the leadout and track count in word
     // zero, then one little-endian 32-bit start LBA per track (bit 31=data).
     logic [31:0] directory [0:127];
     logic [31:0] entry;
     logic [15:0] low;
-    logic [6:0] last_track;
-    wire [6:0] next_track = state == EMIT ? toc_track + 1'b1 : 7'd0;
-    assign toc_we = !reset && state == EMIT;
-    assign toc_lba = mixed ? entry[20:0] : (toc_track == 0 ? sectors : 21'd0);
+    // A verified directory may attach up to 28 Q transitions to the
+    // tracks. Count them in bits 30:24. Position words start at 100.
+    logic [6:0] last_track, track, left;
+    logic [7:0] point;
+    wire [6:0] extra = mixed && track != 0 ? entry[30:24] : 7'd0;
+    wire [7:0] after_points = point + {1'b0, extra};
+    wire [6:0] next_track = track + 1'b1;
+    logic [6:0] lookup;
+    always_comb begin
+        lookup = 0;
+        if (state == EMIT)
+            lookup = extra == 0 ? next_track : point[6:0];
+        else if (state == INDEX)
+            lookup = point[6:0];
+        else if (state == ADDRESS)
+            lookup = left > 1 ? point[6:0] + 1'b1 : next_track;
+    end
+    assign toc_we = !reset && (state == EMIT || state == INDEX || state == ADDRESS);
+    assign toc_track = state == INDEX ? 7'd126 : state == ADDRESS ? 7'd127 : track;
+    assign toc_lba = state == INDEX ? {14'd0, entry[30:24]} :
+                     mixed ? entry[20:0] : (track == 0 ? sectors : 21'd0);
     assign toc_data = !mixed || entry[31];
     assign mounted = state == READY || state == RECEIVE;
 
@@ -62,7 +79,7 @@ module pce_sd_disc (
     wire [12:0] expected = {sd_blk_cnt[4:0] + 5'd1,8'd0};
     wire complete = !sd_rd && !sd_ack;
     always_ff @(posedge clk) begin
-        entry <= directory[next_track];
+        entry <= directory[lookup];
         sample_word <= buffer[{lba[0],next_pos[11:1]}];
         if (sd_ack && sd_wr) begin
             if (state == DIRECTORY) begin
@@ -84,7 +101,9 @@ module pce_sd_disc (
             state <= START;
             valid <= 0;
             streaming <= 0;
-            toc_track <= 0;
+            track <= 0;
+            point <= 100;
+            left <= 0;
             last_track <= 1;
             pos <= 0;
         end else begin
@@ -98,6 +117,8 @@ module pce_sd_disc (
 
             case (state)
                 START: if (complete) begin
+                    track <= 0;
+                    point <= 100;
                     if (sectors == 0) state <= READY;
                     else if (!mixed) state <= EMIT;
                     else begin
@@ -116,8 +137,23 @@ module pce_sd_disc (
                     end else state <= START;
                 end
                 EMIT: begin
-                    if (toc_track == last_track) state <= READY;
-                    else toc_track <= next_track;
+                    if (after_points > 128) state <= START;
+                    else if (extra != 0) begin
+                        left <= extra;
+                        state <= INDEX;
+                    end else if (track == last_track) state <= READY;
+                    else track <= next_track;
+                end
+                INDEX: state <= ADDRESS;
+                ADDRESS: begin
+                    point <= point + 1'b1;
+                    left <= left - 1'b1;
+                    if (left > 1) state <= INDEX;
+                    else if (track == last_track) state <= READY;
+                    else begin
+                        track <= next_track;
+                        state <= EMIT;
+                    end
                 end
                 READY: if (complete && ((wanted && !hit) || prefetch)) begin
                     reading <= target;
