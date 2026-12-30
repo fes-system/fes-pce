@@ -445,6 +445,29 @@ void cdda() {
     command({0xd8,1,2,0x02,0x01,0,0,0,0,0x40});
     finish();
     CHECK(!cd.irq && cd.lba == 9001 && cd.request && cd.audio_sector);
+    // Change the end point halfway through a stereo pair. A request
+    // gap would restart the media provider at the first byte of the LBA.
+    cd.sector_valid = 1;
+    for (unsigned i = 0; i < 2; ++i) {
+        CHECK(cd.sector_ready);
+        cd.sector_data = stereo[i];
+        tick();
+    }
+    cd.sector_valid = 0;
+    // First deadline is clock 488 after seek. Allow eight clocks for
+    // status, two bytes above and 41 clocks for the D9 command.
+    tick(487 - 8 - 2 - 41);
+    command({0xd9,3,3,0,0,0,0,0,0,0x80});
+    for (unsigned i = 0; i < 4295; ++i) {
+        CHECK(cd.request && cd.audio_sector && cd.lba == 9001);
+        CHECK(cd.sector_ready == (i < 2));
+        cd.sector_valid = i < 2;
+        if (i < 2) cd.sector_data = stereo[i + 2];
+        tick();
+        CHECK(cd.audio_l == 0 && cd.audio_r == 0);
+    }
+    finish();
+    CHECK(cd.audio_l == 0x1234 && cd.audio_r == 0xfffe);
     command({0xda,0,0,0,0,0,0,0,0,0});
     finish();
     CHECK(!cd.request);
