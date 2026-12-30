@@ -25,8 +25,11 @@ reset. On a replacement, stop the previous host worker and reset the shell
 to end outstanding SD transactions. Soft resets re-read the directory.
 The [disc reader](../../../rtl/pce_sd_disc.sv) holds the guest clock enable
 low until it has loaded the track table. It accepts only ordered, complete
-bursts of 16-bit words under ACK. Consecutive audio sectors alternate
-between two RAM banks for read-ahead. There is no read past the leadout.
+bursts of 16-bit words under ACK. Data and audio alternate between two RAM
+banks. As one sector streams out, the reader can fetch the next one.
+Even a one-sector read can cause one extra burst, bounded by leadout.
+Audio needs a full 2352-byte fill even if a 2048-byte read cached the
+same LBA.
 
 * ISO has one data track starting at LBA 0. Read four 512-byte blocks
   starting at `4 * LBA`.
@@ -78,7 +81,7 @@ Select individual checks by replacing `test` with one of these targets.
 | `check-fes` | Checks the [licence record](../../../fes/licenses.json), shell interface and PLL plan against the root QIP. |
 | `diagnostic` | Assembles the FES HuCard diagnostic, then checks RGB, stereo and backup RAM across a soft reset in the console simulation. |
 | `shell-test` | Runs `check-fes` and drives the real `hps_io` with a simulated DDR port and clock. The test loads a cartridge, switches to a synthetic SuperGrafx System Card, mounts a single-track ISO and checks the guest's readback from both ISO and a second-track PCD data sector. |
-| `disc-test` | Tests 99 tracks, malformed replies, soft reset, audio backpressure, next-sector prefetch and leadout bounds. |
+| `disc-test` | Tests 99 tracks, malformed replies, soft reset, audio backpressure, data and audio read-ahead and leadout bounds. |
 
 ## Package the checked sources
 
