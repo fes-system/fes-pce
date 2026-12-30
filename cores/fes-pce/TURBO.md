@@ -7,6 +7,53 @@ has 14 scored cartridges. A group passes when all its checks pass. A suite
 passes only with every group green. A SYNC row counts as failed. Record the
 three visual cartridges and the CD separately. Use locally supplied media.
 
+## CD rerun after the D9 fix
+
+Portable `b1f63cc` (merged as `f635f9d`) passed **55/55 CD groups and
+771/771 checks** in simulation. Every group returned state 1 with zero
+failures, including the three former drive errors (44–46). The test used the original
+11-track cue with INDEX 02/03 and FLAGS PRE, the extended position
+records and the Japanese System Card 3.0.
+
+The directed CD bench changes the playback endpoint after two bytes
+of a stereo frame at LBA 9001. It checks that the drive holds the same
+request for 4,295 clocks, accepts the remaining two bytes and plays the
+complete frame after the hold. It also checks the case where a sample
+is due immediately after the command. These checks are separate from
+the 55 disc groups.
+
+The 14 scored cartridges passed **256/256 groups** in both simulation
+and on DE25-CBL using port `01c705f`. The kit launched all 17 ROMs.
+The three visual cartridges are unscored. The cartridge run used the
+baseline software and the CD run used the managed cue reader. Each
+pool claim ended at the menu with the original packages and software,
+21/21 restore checks passed and an unchanged boot ID.
+
+DE25-CBL passed **54/55 CD groups** using the same
+disc and System Card. All seven CD audio groups passed. The one failure
+was **DATA / LATE BYTE**, check 09 (got `00`, expected `04`). The test
+pauses for 2 ms before byte 2046 and expects at least four of the next
+six sectors to arrive on time. Simulation passed this group.
+
+| CD result | Simulation | DE25 |
+|---|---:|---:|
+| Registers | 5/5 | 5/5 |
+| ADPCM memory | 9/9 | 9/9 |
+| ADPCM playback | 10/10 | 10/10 |
+| ADPCM transfer | 4/4 | 4/4 |
+| Commands | 6/6 | 6/6 |
+| Data | 6/6 | 5/6 |
+| CD audio | 7/7 | 7/7 |
+| Sound and subcode | 8/8 | 8/8 |
+| Total | 55/55 | 54/55 |
+
+FES `5f6eb89` used managed CD software `ecaa325` and package
+`55c40fcd7191cd2179d302a03b1df815d6881a2d4e16da9ca624df20391d1330`.
+Raw 256 × 224 summary captures 04 and 07 have SHA-256
+`b5e63f9610051244ae30bf81aa08021a60d130a9f26983832c9d5e01f68f0a55`.
+The failure screen at capture `wait-59` has SHA-256
+`9902dbd6159191550d243c48e7bf3b0c865db924618b82e0aaf9fb62471f6b87`.
+
 ## Reproduce the cartridge table
 
 Extract the release locally. Set `TURBO_DIR` to the directory containing
@@ -177,7 +224,7 @@ of the same package and disc. Its summary matched **37/55**. Both raw
 captures at sample 59 have SHA-256
 `1dd9b1bed0352a733e7ab9ae8d3df26d115fb966e092bac27d7e391a759db349`.
 The repeat returned to the menu with all 21 restore checks passing
-and the boot ID unchanged. The CD suite still has 18 non-passes.
+and the boot ID unchanged. That build had 18 non-passes.
 
 The first run on DE25-461 remains diagnostic. Its package list and
 menu returned with an unchanged boot ID, but the software bundle differed
