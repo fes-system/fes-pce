@@ -78,7 +78,7 @@ Select individual checks by replacing `test` with one of these targets.
 | `check-fes` | Checks the [licence record](../../../fes/licenses.json), shell interface and PLL plan against the root QIP. |
 | `diagnostic` | Assembles the FES HuCard diagnostic, then checks RGB, stereo and backup RAM across a soft reset in the console simulation. |
 | `shell-test` | Runs `check-fes` and drives the real `hps_io` with a simulated DDR port and clock. The test loads a cartridge, switches to a synthetic SuperGrafx System Card, mounts a single-track ISO and checks the guest's readback from both ISO and a second-track PCD data sector. |
-| `disc-test` | Tests 99 tracks, malformed replies, soft reset, audio backpressure, next-sector prefetch and leadout bounds. |
+| `disc-test` | Tests 99 tracks, malformed replies, soft reset, audio backpressure, data and audio read-ahead and leadout bounds. |
 
 ## Package the checked sources
 

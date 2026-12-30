@@ -52,8 +52,9 @@ module pce_sd_disc (
     assign toc_data = state == ISO || entry[31];
     assign mounted = state == READY || state == RECEIVE;
 
-    // Consecutive LBAs alternate RAM banks. During playback the other bank
-    // can fill an entire sector while this one clocks out at 44.1 kHz.
+    // Consecutive LBAs alternate RAM banks. Begin fetching the next
+    // sector while streaming this one. Data drains into the controller
+    // in a burst, leaving the CPU transfer interval for the SD reply.
     logic [15:0] buffer [0:4095];
     logic [15:0] sample_word;
     logic [20:0] tag [0:1];
@@ -69,8 +70,9 @@ module pce_sd_disc (
     wire [11:0] next_pos = sector_valid ? pos + {11'd0,take} : 12'd0;
     assign sector_data = pos[0] ? sample_word[15:8] : sample_word[7:0];
     wire [20:0] following = lba + 1'b1;
-    wire prefetch = sector_valid && audio_sector && following < sectors &&
-                    !(valid[following[0]] && tag[following[0]] == following && full_audio[following[0]]);
+    wire prefetch = sector_valid && following < sectors &&
+                    !(valid[following[0]] && tag[following[0]] == following &&
+                      (!audio_sector || full_audio[following[0]]));
     wire [20:0] target = prefetch ? following : lba;
 
     // Only commit a reply after an ordered burst of exactly the advertised

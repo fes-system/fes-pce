@@ -95,6 +95,34 @@ int main() {
     begin();
     for (int i = 0; i < 1024; ++i) send(i,0x55aa);
     end();
+    // The bridge drains the current sector before the CPU reads it.
+    // The next SD transfer can finish while the CPU holds the last pair.
+    expect(32,4);
+    d.sector_ready = 1;
+    for (unsigned i = 0; i < 2048; ++i) {
+        check(d.sector_valid && d.sector_data == (i & 1 ? 0x55 : 0xaa), "ISO data stream");
+        tick();
+    }
+    d.request = 0;
+    for (int i = 0; i < 32; ++i) {
+        tick();
+        check(d.sd_rd && d.sd_lba == 32 && !d.sector_valid, "lost data read-ahead");
+    }
+    begin();
+    for (unsigned i = 0; i < 1024; ++i) send(i,0x1234);
+    end();
+    d.lba = 8;
+    d.request = 1;
+    tick();
+    check(d.sector_valid && d.sector_data == 0x34, "missing prefetched data");
+    tick();
+    check(d.sector_valid && d.sector_data == 0x12, "wrong prefetched data");
+    expect(36,4);
+    d.request = 0;
+    begin();
+    end();
+    d.lba = 7;
+    d.sector_ready = 0;
     // Remount the same LBA as audio. Check streaming and prefetch in parallel.
     d.request = 0;
     d.reset = d.mixed = 1;
@@ -145,5 +173,5 @@ int main() {
         tick();
         check(!d.sd_rd, "prefetch past leadout");
     }
-    std::puts("SD disc: directory, retries, resets, audio prefetch and leadout passed");
+    std::puts("SD disc: directory, retries, resets, data and audio prefetch, leadout passed");
 }

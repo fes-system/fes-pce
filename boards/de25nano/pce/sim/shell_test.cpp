@@ -149,6 +149,12 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 2048; i += 2)
             send(uint8_t(i*17+3) | (uint8_t(i*17+20) << 8));
         end();
+        // The SD slot fetches one sector ahead even for a single-sector
+        // READ. Finish that transfer before replacing the medium.
+        expect_read(mixed ? 65 : 32, 4);
+        d.user_io = 1; send(0x17);
+        for (int i = 0; i < 1024; ++i) send(0xbeef);
+        end();
         while (save[11] != 0x5a) step();
         check(save[6] == 3 && save[7] == 242 && save[1] == 0x55, "disc or SGX mismatch");
     }
