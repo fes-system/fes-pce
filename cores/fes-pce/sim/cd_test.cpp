@@ -454,20 +454,19 @@ void cdda() {
         tick();
     }
     cd.sector_valid = 0;
+    // First deadline is clock 488 after seek. Allow eight clocks for
+    // status, two bytes above and 41 clocks for the D9 command.
+    tick(487 - 8 - 2 - 41);
     command({0xd9,3,3,0,0,0,0,0,0,0x80});
     for (unsigned i = 0; i < 4295; ++i) {
         CHECK(cd.request && cd.audio_sector && cd.lba == 9001);
+        CHECK(cd.sector_ready == (i < 2));
+        cd.sector_valid = i < 2;
+        if (i < 2) cd.sector_data = stereo[i + 2];
         tick();
+        CHECK(cd.audio_l == 0 && cd.audio_r == 0);
     }
     finish();
-    for (unsigned i = 2; i < 4; ++i) {
-        CHECK(cd.sector_ready);
-        cd.sector_data = stereo[i];
-        cd.sector_valid = 1;
-        tick();
-    }
-    cd.sector_valid = 0;
-    tick(488);
     CHECK(cd.audio_l == 0x1234 && cd.audio_r == 0xfffe);
     command({0xda,0,0,0,0,0,0,0,0,0});
     finish();

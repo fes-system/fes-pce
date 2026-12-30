@@ -225,7 +225,7 @@ module pce_cd #(
     logic sample_ready;
     logic signed [15:0] pcm_l, pcm_r;
     localparam logic [24:0] MASTER = 25'd21477270;
-    wire pcm_tick = ce && fraction >= MASTER - 25'd44100;
+    wire pcm_tick = ce && !hold_audio && fraction >= MASTER - 25'd44100;
     wire wait_audio = phase == PLAY_WAIT;
     logic [22:0] turn_left;
     logic returning;
