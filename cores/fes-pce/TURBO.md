@@ -22,13 +22,37 @@ complete frame after the hold. It also checks the case where a sample
 is due immediately after the command. These checks are separate from
 the 55 disc groups.
 
-The same portable revision passed **256/256 groups** across the 14
-scored cartridges in simulation. The three visual ROMs are unscored.
+The 14 scored cartridges passed **256/256 groups** in both simulation
+and on DE25-CBL using port `01c705f`. The kit launched all 17 ROMs.
+The three visual cartridges are unscored. The cartridge run used the
+baseline software and the CD run used the managed cue reader. Each
+pool claim ended at the menu with the original packages and software,
+21/21 restore checks passed and an unchanged boot ID.
 
-DE25 port `01c705f` combines this core with the ISO adapter change
-from `4826881`. Its hardware score is pending. The previous build of
-`9243831` stopped at TMC-20602 before a kit was claimed. The last
-verified DE25 CD score is **37/55** on `52fb785`.
+DE25-CBL passed **54/55 CD groups** using the same
+disc and System Card. All seven CD audio groups passed. The one failure
+was **DATA / LATE BYTE**, check 09 (got `00`, expected `04`). The test
+pauses for 2 ms before byte 2046 and expects at least four of the next
+six sectors to arrive on time. Simulation passed this group.
+
+| CD result | Simulation | DE25 |
+|---|---:|---:|
+| Registers | 5/5 | 5/5 |
+| ADPCM memory | 9/9 | 9/9 |
+| ADPCM playback | 10/10 | 10/10 |
+| ADPCM transfer | 4/4 | 4/4 |
+| Commands | 6/6 | 6/6 |
+| Data | 6/6 | 5/6 |
+| CD audio | 7/7 | 7/7 |
+| Sound and subcode | 8/8 | 8/8 |
+| Total | 55/55 | 54/55 |
+
+FES `5f6eb89` used managed CD software `ecaa325` and package
+`55c40fcd7191cd2179d302a03b1df815d6881a2d4e16da9ca624df20391d1330`.
+Raw 256 × 224 summary captures 04 and 07 have SHA-256
+`b5e63f9610051244ae30bf81aa08021a60d130a9f26983832c9d5e01f68f0a55`.
+The failure screen at capture `wait-59` has SHA-256
+`9902dbd6159191550d243c48e7bf3b0c865db924618b82e0aaf9fb62471f6b87`.
 
 ## Reproduce the cartridge table
 
