@@ -7,17 +7,25 @@ has 14 scored cartridges. A group passes when all its checks pass. A suite
 passes only with every group green. A SYNC row counts as failed. Record the
 three visual cartridges and the CD separately. Use locally supplied media.
 
-## CD rerun after the drive timing fixes
+## CD rerun after the D9 fix
 
-At `c2c0e09`, simulation passed **55/55 groups and 771/771 checks**.
-Every group from 1 through 55 returned state 1 with zero failures,
-including the three previous drive errors (44–46). This run used the
-original 11-track cue with INDEX 02/03 and FLAGS PRE, the extended
-position records and Japanese System Card 3.0. The cartridge regression
-at `ddcc2dc` passed **256/256** before the final Q response fix.
+Portable `b1f63cc` (merged as `f635f9d`) passed **55/55 CD groups and
+771/771 checks** in simulation. Every group returned state 1 with zero
+failures, including the three former drive errors (44–46). The test used the original
+11-track cue with INDEX 02/03 and FLAGS PRE, the extended position
+records and the Japanese System Card 3.0.
 
-DE25 verification of the new drive and media reader is pending.
-The latest verified kit result below is **37/55** on `52fb785`.
+The directed CD bench changes the playback endpoint after two bytes
+of a stereo frame at LBA 9001. It checks that the drive holds the same
+request for 4,295 clocks, accepts the remaining two bytes and plays the
+complete frame after the hold. It also checks the case where a sample
+is due immediately after the command. These checks are separate from
+the 55 disc groups.
+
+DE25 verification is pending. The build of `9243831` stopped at
+TMC-20602 before a kit was claimed. The next port combines the ISO
+adapter change from `4826881` with the D9 fix. The last verified DE25
+CD score is **37/55** on `52fb785`.
 
 ## Reproduce the cartridge table
 
@@ -189,7 +197,7 @@ of the same package and disc. Its summary matched **37/55**. Both raw
 captures at sample 59 have SHA-256
 `1dd9b1bed0352a733e7ab9ae8d3df26d115fb966e092bac27d7e391a759db349`.
 The repeat returned to the menu with all 21 restore checks passing
-and the boot ID unchanged. The CD suite still has 18 non-passes.
+and the boot ID unchanged. That build had 18 non-passes.
 
 The first run on DE25-461 remains diagnostic. Its package list and
 menu returned with an unchanged boot ID, but the software bundle differed
