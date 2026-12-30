@@ -19,6 +19,23 @@ Supply the index-1 start LBA on `toc_lba` and set `toc_data` for data tracks.
 Start the first track at LBA 0. Deposit the entire table before issuing
 commands. Without track 1 the drive reports no medium.
 
+A host with a richer cue sheet may supply up to 128 total position
+records, including the ordinary track starts. Immediately after each
+track, use pairs of extra writes to describe transitions for that track.
+
+| Binary track port | LBA port | Data bit |
+|---|---|---|
+| 126 | Binary index number 0–99 | Pre-emphasis flag for this index |
+| 127 | First sector of this index | Ignored |
+
+Index 0 starts before index 1 and counts down to it. An explicit index 1
+at the original start supplies its flags. Later indexes count from the
+same origin. The latest transition at or before the reported position
+wins. The track count, directory and track-addressed commands always use
+the original entries. Track 0 clears all transitions on media replacement.
+Both $DD and the serial Q stream use this table. PRE reports a control
+bit only. The audio path does not apply de-emphasis.
+
 For a single-track ISO of N sectors, write track 0 with LBA N and then
 track 1 with LBA 0 and `toc_data=1`. The [ISO bridge](rtl/pce_iso.sv)
 provides this configuration. Assert both resets at startup. Use just
@@ -70,14 +87,15 @@ To read one sector at LBA 7, follow this sequence.
 | $00, $03 | TEST UNIT READY and REQUEST SENSE. The latter returns up to 10 bytes, limited by byte 4. |
 | $08 | READ(6) takes a 21-bit LBA from bytes 1–3 and a sector count from byte 4. Zero selects 256 sectors. |
 | $D8, $D9 | Cue/start and end control. Byte 9 bits 7–6 select binary LBA in bytes 3–5, BCD minute/second/frame in bytes 2–4, or BCD track in byte 2. Absolute time includes a 150-frame offset. A zero mode in byte 1 cues $D8. The $D9 modes 0–3 stop, loop, signal completion or play once. |
-| $DA, $DD | Pause and synthesized ten-byte subchannel Q response with status, track type, track, index 1 and relative and absolute times. |
+| $DA, $DD | Pause and synthesized ten-byte subchannel Q response with status, control, track, index and relative and absolute times. |
 | $DE | Directory modes 0–2 return the first/last tracks, lead-out time, or track time and type. All replies contain four bytes. Mode 2 rejects absent tracks with sense key 5 and code $21. |
 
 The active-high `irq` uses the enabled bits of $1803. Bit 6 signals data
 ready, bit 5 status, message or audio completion, bit 4 subcode, bit 3 sample end and bit 2 sample
 buffer at or below 32 KiB during playback. Reading $1803 also locks backup
-RAM and toggles the channel selected for the PCM meter. Write $1805 to
-capture that channel and read $1805/$1806 for the signed sample. Write
+RAM. Write $1805 to request a signed sample from the next meter clock
+edge. Read $1805/$1806 for the latched value and bit 1 of $1803 for its
+channel (1 left, 0 right). Reads preserve the sample and channel. Write
 $1807 with bit 7 set to unlock the 2 KiB backup RAM through `bram_enable`.
 Pulse bit 1 of $1804 to abort a command and reset the drive. The track
 table survives this bus reset. The `SUPER_CD` parameter enables the identification
@@ -122,9 +140,12 @@ track changes, loop and pause behavior, fading and interrupt delivery.
 It does not establish System Card compatibility, game compatibility,
 analog fidelity or operation on physical hardware.
 
-The model omits mechanical seek delays, damaged-media recovery, index-0
-pregaps, raw subcode and exact analog filtering. The byte stream at
-$1807 reconstructs index-1 position Q from the TOC at 7350 bytes/s.
+Pickup timing is approximate. READ(6) checks the outstanding byte
+count at 12 ms and models a two-turn retry when more than two bytes are
+left. A cued drive reports successive Q positions ahead of the target
+and wraps by a revolution. Repeat mode requests one zero byte per pass.
+The byte stream at $1807 reconstructs position Q at 7350 bytes/s. The
+model omits damaged-media recovery, raw subcode and exact analog filtering.
 Reading it acknowledges bit 4 of $1803. Writing still controls backup RAM.
 Pausing and resuming repeats the current sector. Control-bit edge cases,
 ADPCM read/write delays and interrupt thresholds, and meter and fader
