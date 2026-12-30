@@ -7,6 +7,18 @@ has 14 scored cartridges. A group passes when all its checks pass. A suite
 passes only with every group green. A SYNC row counts as failed. Record the
 three visual cartridges and the CD separately. Use locally supplied media.
 
+## CD rerun after the drive timing fixes
+
+At `c2c0e09`, simulation passed **55/55 groups and 771/771 checks**.
+Every group from 1 through 55 returned state 1 with zero failures,
+including the three previous drive errors (44–46). This run used the
+original 11-track cue with INDEX 02/03 and FLAGS PRE, the extended
+position records and Japanese System Card 3.0. The cartridge regression
+at `ddcc2dc` passed **256/256** before the final Q response fix.
+
+DE25 verification of the new drive and media reader is pending.
+The latest verified kit result below is **37/55** on `52fb785`.
+
 ## Reproduce the cartridge table
 
 Extract the release locally. Set `TURBO_DIR` to the directory containing
