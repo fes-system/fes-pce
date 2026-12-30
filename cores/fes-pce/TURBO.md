@@ -172,10 +172,17 @@ by category. Individual failing IDs above come from simulation.
 | Sound and subcode | 2 | 6 |
 | Total | 37 | 18 |
 
-**CD restore failed.** The package list and menu returned and the
-boot ID stayed unchanged. The active software bundle differed from the
-baseline (`after_bundle`, 20/21 checks passed). The raw summary documents
-the diagnostic run only. DE25 CD qualification remains open.
+**DE25 CD repeat.** The pool assigned DE25-CBL for an independent run
+of the same package and disc. Its summary matched **37/55**. Both raw
+captures at sample 59 have SHA-256
+`1dd9b1bed0352a733e7ab9ae8d3df26d115fb966e092bac27d7e391a759db349`.
+The repeat returned to the menu with all 21 restore checks passing
+and the boot ID unchanged. The CD suite still has 18 non-passes.
+
+The first run on DE25-461 remains diagnostic. Its package list and
+menu returned with an unchanged boot ID, but the software bundle differed
+from baseline (`after_bundle`, 20/21 checks passed). The pool later
+recorded a verified baseline recovery for that kit.
 
 The DE25 ISO adapter exposes one data track. Raw-sector simulation and
 kit results therefore have different media coverage. The CD score and
