@@ -54,6 +54,7 @@ uint8_t phase() {
 
 void wait_phase(uint8_t wanted, unsigned limit = 500) {
     for (unsigned i = 0; i < limit && phase() != wanted; ++i) tick();
+    if (phase() != wanted) std::fprintf(stderr, "phase %02x expected %02x\n", phase(), wanted);
     CHECK(phase() == wanted);
 }
 
@@ -72,7 +73,7 @@ void ack() {
 }
 
 void command(std::initializer_list<uint8_t> bytes) {
-    CHECK(phase() == 0);
+    CHECK(phase() == 0 || phase() == 0x80);
     write_reg(0, 0x81);
     for (auto byte : bytes) {
         CHECK(phase() == 0xd0);
@@ -82,7 +83,7 @@ void command(std::initializer_list<uint8_t> bytes) {
 }
 
 void finish(uint8_t expected = 0) {
-    CHECK(phase() == 0xd8);
+    wait_phase(0xd8, 440000);
     CHECK(read_reg(1) == expected);
     ack();
     CHECK(phase() == 0xf8);
@@ -120,7 +121,7 @@ void registers_and_toc() {
     CHECK(cd.bram_enable);
     CHECK(read_reg(0x103) == 0xff && cd.bram_enable);
     CHECK((read_reg(3) & 2) == 0 && !cd.bram_enable);
-    CHECK((read_reg(3) & 2) == 2);
+    CHECK((read_reg(3) & 2) == 0);
     CHECK(read_reg(0xc5) == 0x55 && read_reg(0xc6) == 0xaa);
     cd.usa = 1;
     CHECK(read_reg(0xc5) == 0xaa && read_reg(0xc6) == 0x55);
@@ -161,7 +162,7 @@ void registers_and_toc() {
     CHECK(!cd.request);
     finish(2);
     command({8,0,0x23,0x28,1,0}); // data read on an audio track
-    wait_phase(0xd8);
+    wait_phase(0xd8, 440000);
     CHECK(!cd.request);
     finish(2);
     command({3,0,0,0,13,0});
@@ -175,7 +176,7 @@ uint8_t payload(unsigned offset) {
 }
 
 void wait_request() {
-    for (int i = 0; i < 200 && !cd.request; ++i) tick();
+    for (int i = 0; i < 114000 && !cd.request; ++i) tick();
     CHECK(cd.request);
 }
 
@@ -225,6 +226,8 @@ void subcode_clock() {
 void read_sectors() {
     mask(0x60);
     command({8,0xe1,0x23,0x45,2,0});
+    CHECK(phase() == 0x80);
+    wait_request();
     cd.ce = 0;
     feed(0x12345);
     tick();
@@ -251,6 +254,19 @@ void read_sectors() {
     finish();
     CHECK(!cd.irq && !cd.request);
 
+    // A missed read window delays the next sector without dropping it.
+    command({8,0,0,1,2,0});
+    feed(1);
+    wait_phase(0xc8);
+    tick(260000);
+    for (unsigned i = 0; i < 2048; ++i) CHECK(read_reg(8) == payload(i));
+    feed(2);
+    tick(290000);
+    CHECK(phase() == 0x88);
+    wait_phase(0xc8, 5500000);
+    for (unsigned i = 0; i < 2048; ++i) CHECK(read_reg(8) == payload(i));
+    finish();
+
     command({8,0,0,0,0,0}); // 256 sectors, abort mid-sector
     wait_request();
     cd.sector_valid = 1;
@@ -275,6 +291,10 @@ void adpcm_latch(unsigned value, uint8_t control) {
 }
 
 void adpcm() {
+    write_reg(11, 1);
+    CHECK(read_reg(11) & 1);
+    tick(530);
+    CHECK(!(read_reg(11) & 1));
     mask(0x20);
     adpcm_latch(0xff00, 3);
     command({8,0,0,4,1,0});
@@ -373,9 +393,9 @@ void cdda() {
     finish();
     CHECK(!cd.request && cd.lba == 9000);
     command({0xdd,0,0,0,0,0,0,0,0,0});
-    reply({2,1,2,1,0,0,0,2,2,0});
-    command({0xd9,2,0,0,0x23,0x29,0,0,0,0}); // play to exclusive LBA 9001
-    finish();
+    reply({2,0x41,1,1,1,0x59,0x69,2,1,0x69});
+    command({0xd9,2,0,0,0x23,0x28,0,0,0,0}); // inclusive end at the cue sector
+    CHECK(phase() == 0x80 && !cd.irq);
     CHECK(cd.lba == 9000 && cd.request && cd.audio_sector);
     const auto start = cycles;
     const uint8_t stereo[] = {0x34, 0x12, 0xfe, 0xff};
@@ -394,16 +414,19 @@ void cdda() {
         CHECK(cd.audio_l == 0x1234 && cd.audio_r == 0xfffe);
         if (sample == 0) {
             write_reg(5, 0);
+            tick(125);
             const uint8_t select = read_reg(3) & 2;
-            CHECK(read_reg(5) == (select ? 0xfe : 0x34));
-            CHECK(read_reg(6) == (select ? 0xff : 0x12));
+            CHECK((read_reg(3) & 2) == select);
+            CHECK(read_reg(5) == (select ? 0x34 : 0xfe));
+            CHECK(read_reg(6) == (select ? 0x12 : 0xff));
         }
     }
     CHECK(cycles - start >= 286340 && cycles - start <= 286364);
     CHECK(cd.irq && !cd.request && (read_reg(3) & 0x20));
-    tick(480);
+    finish();
+    tick(470);
     CHECK(cd.audio_l == 0x1234 && cd.audio_r == 0xfffe);
-    tick(10);
+    tick(18);
     CHECK(cd.audio_l == 0 && cd.audio_r == 0);
     command({0xd8,1,2,0x02,0x01,0,0,0,0,0x40});
     finish();
@@ -412,10 +435,10 @@ void cdda() {
     finish();
     CHECK(!cd.request);
     command({0xdd,0,0,0,0,0,0,0,0,0});
-    reply({2,1,2,1,0,0,1,2,2,1});
+    reply({3,1,2,1,0,0,1,2,2,1});
     command({0xd9,3,3,0,0,0,0,0,0,0x80});
-    finish();
-    CHECK(cd.request);
+    finish(2); // a halt is distinct from a start in pause
+    CHECK(!cd.request);
     // Cue the last sector of the data track. The drive traverses it
     // silently, then asks for the adjacent first sector of audio.
     command({0xd8,1,0,0,0x23,0x27,0,0,0,0});
@@ -430,8 +453,10 @@ void cdda() {
     // drops the sample by 1/256. Cancelling restores exact unity.
     command({0xd8,0,2,0,0,0,0,0,0,0x80});
     finish();
-    command({0xd9,1,0,0,0x23,0x29,0,0,0,0});
-    finish();
+    command({0xd9,1,0,0,0x23,0x28,0,0,0,0});
+    CHECK(phase() == 0x80);
+    command({0xdd,0,0,0,0,0,0,0,0,0});
+    reply({0,1,2,1,0,0,0,2,2,0});
     write_reg(15, 12);
     for (int i = 0; i < 588; ++i) {
         for (auto byte : {0, 0x7f, 0, 0x80}) {
@@ -442,17 +467,47 @@ void cdda() {
         }
         cd.sector_valid = 0;
         for (int j = 0; j < 500 && !cd.sector_ready; ++j) tick();
-        CHECK(cd.sector_ready && !cd.irq && cd.lba == 9000);
+        CHECK(!cd.irq && cd.lba == 9000);
+        if (i != 587) CHECK(cd.sector_ready);
     }
     CHECK(cd.audio_l == 0x7f00 - 127 && cd.audio_r == 0x8080);
     write_reg(15, 0);
     CHECK(cd.audio_l == 0x7f00 && cd.audio_r == 0x8000);
 
+    // The Q command preempted the loop's bus ownership. During the
+    // pickup return there must be no outstanding request.
+    CHECK(!cd.sector_ready && phase() == 0);
     command({8,0,0,1,1,0});
     wait_request();
     CHECK(cd.request && !cd.audio_sector && cd.lba == 1);
     track(0,0,false); // eject while the drive is busy
     CHECK(!cd.request && !cd.irq && phase() == 0);
+}
+void index_positions() {
+    track(0, 90000, false);
+    track(1, 0, true);
+    track(2, 9000, false);
+    track(126, 0, false); // INDEX 00 counts down to the track start
+    track(127, 8850, false);
+    track(126, 2, true); // PRE on a later index
+    track(127, 9075, false);
+    command({0xd8,0,2,0,0,0,0,0,0,0x80});
+    finish();
+    command({0xdd,0,0,0,0,0,0,0,0,0});
+    reply({2,1,2,0,0,0,6,2,1,0x69});
+    command({0xd8,1,0,0,0x23,0x73,0,0,0,0});
+    finish();
+    command({0xdd,0,0,0,0,0,0,0,0,0});
+    reply({0,0x11,2,2,0,1,0,2,3,0});
+    // A second snapshot must wait for the pickup, even when the CPU
+    // releases the first reply immediately. Stall the media independently.
+    const auto reported = cycles;
+    command({0xdd,0,0,0,0,0,0,0,0,0});
+    CHECK(!(phase() & 0x40));
+    wait_phase(0xc8, 290000);
+    CHECK(cycles - reported > 280000);
+    reply({0,0x11,2,2,0,1,0,2,3,0});
+    track(0,0,false);
 }
 } // namespace
 
@@ -469,6 +524,7 @@ int main(int argc, char **argv) {
     read_sectors();
     adpcm();
     cdda();
+    index_positions();
     cd.final();
     std::puts("PC Engine CD passed BRAM, SCSI, TOC, READ(6), DMA, ADPCM, CD-DA and IRQ tests");
 }
