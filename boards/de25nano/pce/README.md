@@ -25,8 +25,11 @@ reset. On a replacement, stop the previous host worker and reset the shell
 to end outstanding SD transactions. Soft resets re-read the directory.
 The [disc reader](../../../rtl/pce_sd_disc.sv) holds the guest clock enable
 low until it has loaded the track table. It accepts only ordered, complete
-bursts of 16-bit words under ACK. Consecutive audio sectors alternate
-between two RAM banks for read-ahead. There is no read past the leadout.
+bursts of 16-bit words under ACK. Data and audio alternate between two RAM
+banks. As one sector streams out, the reader can fetch the next one.
+Even a one-sector read can cause one extra burst, bounded by leadout.
+Audio needs a full 2352-byte fill even if a 2048-byte read cached the
+same LBA.
 
 * ISO has one data track starting at LBA 0. Read four 512-byte blocks
   starting at `4 * LBA`.
