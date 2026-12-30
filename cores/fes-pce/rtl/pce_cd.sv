@@ -24,7 +24,7 @@ module pce_cd #(
 );
     typedef enum logic [3:0] {
         FREE, COMMAND, FIND_TRACK, FORMAT_TIME, FILL, WAIT_FRAME,
-        DATA_IN, REPLY, STATUS, MESSAGE
+        DATA_IN, REPLY, STATUS, MESSAGE, PLAY_WAIT, SEEK, SPIN_UP, WAIT_Q
     } phase_t;
     phase_t phase;
 
@@ -34,7 +34,8 @@ module pce_cd #(
     wire mask_write = wr && addr == 2;
     logic [7:0] mask, reset_reg, host_byte;
     logic [2:0] select_bits;
-    logic meter_channel;
+    logic meter_channel, meter_pending, meter_side;
+    logic [24:0] meter_fraction;
     logic [15:0] meter;
     wire cancel = reset || toc_we || reset_reg[1] || (wr && addr == 4 && wdata[1]);
 
@@ -43,18 +44,52 @@ module pce_cd #(
     logic [21:0] tracks [0:127];
     logic [20:0] leadout;
     logic [6:0] last_track;
+    // Keep INDEX 01 addressing independent of the subcode timeline.
+    // Optional records follow the track they describe (see CD.md).
+    typedef struct packed {
+        logic [20:0] first, origin;
+        logic [6:0] track, number;
+        logic data, emphasis;
+    } position_t;
+    position_t positions [0:127];
+    logic [7:0] position_count;
+    logic [6:0] pending_index;
+    logic pending_position, pending_pre, last_data;
+    logic [20:0] last_start;
     always_ff @(posedge clk) begin
         if (reset) begin
             leadout <= 0;
             last_track <= 0;
+            position_count <= 0;
+            pending_position <= 0;
+            pending_index <= 0;
+            pending_pre <= 0;
+            last_start <= 0;
+            last_data <= 0;
         end else if (toc_we) begin
+            pending_position <= 0;
             if (toc_track == 0) begin
+                position_count <= 0;
                 leadout <= toc_lba;
                 last_track <= 0;
             end else if (toc_track == last_track + 1'b1 && toc_track <= 99 &&
-                         toc_lba < leadout) begin
+                         toc_lba < leadout && position_count < 128) begin
                 tracks[toc_track] <= {toc_data, toc_lba};
                 last_track <= toc_track;
+                last_start <= toc_lba;
+                last_data <= toc_data;
+                positions[position_count[6:0]] <= {toc_lba, toc_lba, toc_track, 7'd1, toc_data, 1'b0};
+                position_count <= position_count + 1'b1;
+            end else if (toc_track == 126 && last_track != 0 && toc_lba <= 99) begin
+                pending_position <= 1;
+                pending_index <= toc_lba[6:0];
+                pending_pre <= toc_data;
+            end else if (toc_track == 127 && pending_position && toc_lba < leadout &&
+                         position_count < 128 && (pending_index == 0 ? toc_lba < last_start :
+                         pending_index == 1 ? toc_lba == last_start : toc_lba > last_start)) begin
+                positions[position_count[6:0]] <= {toc_lba, last_start, last_track,
+                                                    pending_index, last_data, pending_pre};
+                position_count <= position_count + 1'b1;
             end
         end
     end
@@ -81,9 +116,18 @@ module pce_cd #(
     wire [20:0] read_start = {arg1[4:0], arg2, arg3};
     wire [8:0] read_count = {arg4 == 0, arg4};
     logic [8:0] sectors_left;
-    logic [18:0] frame_delay;
+    logic [22:0] frame_delay;
+    logic missed_frame;
+    logic [19:0] q_delay;
+    logic [3:0] cue_distance;
+    // Approximate the increasing turn length of the spiral in radial bands.
+    wire outer_turn = lba >= 21'd28000;
+    wire [3:0] backstep = outer_turn ? 4'd15 : 4'd14;
     logic [7:0] sense_key, sense_code;
     logic failed, ack_held, transfer_done;
+    logic [19:0] seek_delay;
+    logic [19:0] pause_delay;
+    logic pause_complete;
     logic [143:0] reply;
     logic [4:0] reply_count;
     logic [7:0] scsi_data;
@@ -120,15 +164,10 @@ module pce_cd #(
         .half_irq(adpcm_half), .end_irq(adpcm_end), .audio(adpcm)
     );
 
-    // One TOC read port serves track commands and the descending search
-    // for the index-1 entry containing a subchannel Q snapshot.
-    logic [6:0] probe;
     wire [7:0] track_number = arg2 == 0 ? 8'd1 : binary(arg2);
-    wire [6:0] lookup = phase == FIND_TRACK ? probe - 1'b1 :
-                        opcode == 8'hdd ? last_track : track_number[6:0];
     logic [21:0] entry;
     always_ff @(posedge clk)
-        entry <= tracks[lookup];
+        entry <= tracks[track_number[6:0]];
     wire track_valid = valid_bcd(arg2) && track_number <= {1'b0, last_track};
     wire [20:0] msf_frame = 21'(binary(arg2)) * 21'd4500 +
                             21'(binary(arg3)) * 21'd75 + 21'(binary(arg4));
@@ -184,9 +223,15 @@ module pce_cd #(
     logic signed [15:0] pcm_l, pcm_r;
     localparam logic [24:0] MASTER = 25'd21477270;
     wire pcm_tick = ce && fraction >= MASTER - 25'd44100;
+    wire wait_audio = phase == PLAY_WAIT;
+    logic [22:0] turn_left;
+    logic returning;
+    wire audio_finished = playing && !returning && pcm_tick && scan_track == 0 &&
+                          (sample_ready || data_track) && sample_index == 587 &&
+                          lba + 1'b1 >= play_end && play_mode != 1;
     assign request = !cancel && scan_track == 0 &&
                      ((phase == FILL && data_track) ||
-                      (playing && !data_track && !(sample_ready && sample_index == 587)));
+                      (playing && !returning && phase != SEEK && !data_track && !(sample_ready && sample_index == 587)));
     assign audio_sector = playing && request;
     assign sector_ready = request && (!playing || !sample_ready);
 
@@ -199,21 +244,53 @@ module pce_cd #(
     logic sub_pending;
     logic [79:0] q_bits;
     logic [15:0] q_crc;
-    logic [6:0] position_track;
-    logic [21:0] position_entry;
+    position_t best_position, item;
+    logic [7:0] cursor;
+    logic [20:0] search_lba;
+    logic position_valid;
+    wire [20:0] query_lba = phase == FIND_TRACK ? snapshot : lba;
+    wire position_ready = position_valid && query_lba == search_lba;
+    wire [7:0] control_q = {1'b0, best_position.data, 1'b0, best_position.emphasis, 4'h1};
+    wire [23:0] identity_q = {control_q, bcd(best_position.track), bcd(best_position.number)};
+    wire [20:0] elapsed_q = search_lba >= best_position.origin ?
+                            search_lba - best_position.origin : best_position.origin - search_lba;
+    // Keep an independent committed frame for the serial bus. A $DD
+    // snapshot can briefly move the lookup away from the playing LBA.
+    logic [23:0] live_identity, serial_identity;
+    logic [20:0] live_absolute, live_relative;
+    always_ff @(posedge clk) begin
+        if (cancel) begin
+            live_identity <= 24'h010001;
+            live_absolute <= 150;
+            live_relative <= 0;
+        end else if (position_ready && search_lba == lba) begin
+            live_identity <= identity_q;
+            live_absolute <= search_lba + 21'd150;
+            live_relative <= elapsed_q;
+        end
+    end
     logic [20:0] relative_frames, absolute_frames;
     logic [7:0] relative_min, relative_sec, absolute_min, absolute_sec;
     wire sub_tick = ce && sub_fraction >= 25'd21477270 - 25'd7350;
     wire [23:0] relative_msf = {relative_min, relative_sec, bcd(relative_frames[6:0])};
     wire [23:0] absolute_msf = {absolute_min, absolute_sec, bcd(absolute_frames[6:0])};
+    // A pregap can be supplied after its track start. Choose the most
+    // recent applicable transition, with later writes breaking ties.
+    // Use a registered RAM port and commit the complete result atomically.
     always_ff @(posedge clk) begin
-        if (reset) begin
-            position_track <= 0;
-            position_entry <= 0;
-        end else if (scan_track != 0 && candidate_track == scan_track &&
-                     (candidate[20:0] <= lba || scan_track == 1)) begin
-            position_track <= candidate_track;
-            position_entry <= candidate;
+        item <= positions[cursor[6:0]];
+        if (cancel || query_lba != search_lba) begin
+            position_valid <= 0;
+            search_lba <= query_lba;
+            cursor <= 0;
+            best_position <= 0;
+        end else if (!position_valid) begin
+            if (cursor != 0 && cursor <= position_count &&
+                item.first <= search_lba && item.first >= best_position.first)
+                best_position <= item;
+            if (cursor <= position_count)
+                cursor <= cursor + 1'b1;
+            else position_valid <= 1;
         end
     end
 
@@ -221,9 +298,9 @@ module pce_cd #(
     // disc takes fewer clocks than one subcode byte.
     always_ff @(posedge clk) begin
         if (reset || (sub_tick && sub_index == 97)) begin
-            absolute_frames <= reset ? 21'd150 : lba + 21'd150;
-            relative_frames <= reset || lba < position_entry[20:0] ?
-                               21'd0 : lba - position_entry[20:0];
+            serial_identity <= reset ? 24'h010001 : live_identity;
+            absolute_frames <= reset ? 21'd150 : live_absolute;
+            relative_frames <= reset ? 21'd0 : live_relative;
             absolute_min <= 0;
             absolute_sec <= 0;
             relative_min <= 0;
@@ -263,8 +340,7 @@ module pce_cd #(
                 sub_index <= sub_index == 97 ? 0 : sub_index + 1'b1;
                 if (sub_index == 0) begin
                     sub_byte <= 8'h1f;
-                    q_bits <= {position_entry[21] ? 8'h41 : 8'h01,
-                               bcd(position_track), 8'h01, relative_msf, 8'h00, absolute_msf};
+                    q_bits <= {serial_identity, relative_msf, 8'h00, absolute_msf};
                     q_crc <= 0;
                 end else if (sub_index == 1)
                     sub_byte <= 8'hfd;
@@ -281,8 +357,9 @@ module pce_cd #(
         end
     end
 
+    logic interrupted_reply;
     wire status_phase = phase == STATUS || phase == MESSAGE;
-    wire [7:0] irq_status = {1'b0, data_phase, transfer_done || end_mark || status_phase,
+    wire [7:0] irq_status = {1'b0, data_phase, transfer_done || (end_mark && phase == FREE) || status_phase,
                              sub_pending,
                              adpcm_end, adpcm_half, meter_channel, 1'b1};
     assign irq = |(irq_status & mask & 8'h7c);
@@ -290,14 +367,15 @@ module pce_cd #(
         case (phase)
             DATA_IN: scsi_data = buffered;
             REPLY: scsi_data = reply[143:136];
-            STATUS: scsi_data = failed ? 8'h02 : 8'h00;
+            STATUS: scsi_data = interrupted_reply ? reply[143:136] : failed ? 8'h02 : 8'h00;
             MESSAGE: scsi_data = 0;
             default: scsi_data = host_byte;
         endcase
         case (addr)
             10'h000: rdata = {phase != FREE, request_bit, phase == MESSAGE,
                               phase == COMMAND || phase == STATUS || phase == MESSAGE,
-                              phase != FREE && phase != COMMAND, select_bits};
+                              phase != FREE && phase != COMMAND && phase != PLAY_WAIT &&
+                              phase != SEEK && phase != SPIN_UP, select_bits};
             10'h001, 10'h008: rdata = scsi_data;
             10'h002: rdata = mask;
             10'h003: rdata = irq_status;
@@ -323,6 +401,9 @@ module pce_cd #(
             bram_enable <= 0;
             select_bits <= 0;
             meter_channel <= 0;
+            meter_pending <= 0;
+            meter_side <= 0;
+            meter_fraction <= 0;
             meter <= 0;
             reset_reg <= 0;
         end else begin
@@ -332,16 +413,26 @@ module pce_cd #(
                     10'h001: host_byte <= wdata;
                     10'h002: mask <= wdata;
                     10'h004: reset_reg <= wdata;
-                    10'h005: meter <= meter_channel ? pcm_r : pcm_l;
+                    10'h005: meter_pending <= 1;
                     10'h007: begin
                         if (wdata[7]) bram_enable <= 1;
                     end
                     default: ;
                 endcase
             end
-            if (rd && addr == 3) begin
-                bram_enable <= 0;
-                meter_channel <= !meter_channel;
+            if (rd && addr == 3) bram_enable <= 0;
+            // Each edge of the free-running 88.2 kHz meter clock selects
+            // the other channel. Hold the selected pair across CPU reads.
+            if (ce) begin
+                if (meter_fraction >= MASTER - 25'd176400) begin
+                    meter_fraction <= meter_fraction + 25'd176400 - MASTER;
+                    meter_side <= !meter_side;
+                    if (meter_pending) begin
+                        meter_pending <= wr && addr == 5;
+                        meter_channel <= meter_side;
+                        meter <= meter_side ? pcm_l : pcm_r;
+                    end
+                end else meter_fraction <= meter_fraction + 25'd176400;
             end
         end
     end
@@ -358,6 +449,8 @@ module pce_cd #(
     endtask
     task automatic rewind_audio;
         begin
+            returning <= 0;
+            turn_left <= 0;
             sample_index <= 0;
             byte_index <= 0;
             sample_ready <= 0;
@@ -396,10 +489,16 @@ module pce_cd #(
             offset <= 0;
             sectors_left <= 0;
             frame_delay <= 0;
+            seek_delay <= 0;
+            pause_delay <= 0;
+            pause_complete <= 0;
             dma <= 0;
             dma_tail <= 0;
-            probe <= 0;
             snapshot <= 0;
+            interrupted_reply <= 0;
+            missed_frame <= 0;
+            q_delay <= 0;
+            cue_distance <= 0;
             remaining <= 0;
             minutes <= 0;
             seconds <= 0;
@@ -426,9 +525,17 @@ module pce_cd #(
             end
 
             // Hold the final sample through its full playback interval.
-            if (ce && (playing || pcm_l != 0 || pcm_r != 0))
+            if (ce && phase != SEEK && (playing || pcm_l != 0 || pcm_r != 0))
                 fraction <= fraction + 25'd44100 - (pcm_tick ? MASTER : 25'd0);
-            if (playing) begin
+            // The spindle keeps rotating across passes. Let the pickup
+            // settle for at least one revolution before replaying.
+            if (ce && playing && phase != SEEK) begin
+                if (turn_left == 0) begin
+                    turn_left <= outer_turn ? 23'd3221590 : 23'd3114203;
+                    returning <= 0;
+                end else turn_left <= turn_left - 1'b1;
+            end
+            if (playing && !returning && phase != SEEK) begin
                 if (sector_ready && sector_valid) begin
                     stereo[8*byte_index +: 8] <= sector_data;
                     byte_index <= byte_index + 1'b1;
@@ -443,8 +550,16 @@ module pce_cd #(
                         scan_track <= last_track;
                         if (lba + 1'b1 < play_end)
                             lba <= lba + 1'b1;
-                        else if (play_mode == 1)
+                        else if (play_mode == 1) begin
                             lba <= play_start;
+                            returning <= 1;
+                            turn_left <= turn_left + (outer_turn ? 23'd3221590 : 23'd3114203);
+                            if (wait_audio) begin
+                                reply <= 0;
+                                reply_count <= 1;
+                                phase <= REPLY;
+                            end
+                        end
                         else begin
                             playing <= 0;
                             end_mark <= play_mode == 2;
@@ -456,7 +571,21 @@ module pce_cd #(
                 pcm_r <= 0;
             end
 
-            if (ce && frame_delay != 0) frame_delay <= frame_delay - 1'b1;
+            if (ce && seek_delay != 0) seek_delay <= seek_delay - 1'b1;
+            if (ce && pause_delay != 0) begin
+                pause_delay <= pause_delay - 1'b1;
+                if (pause_delay == 1) pause_complete <= 1;
+            end
+            // A sector that still needs more than the trailing pair of
+            // bytes at 12 ms misses the pickup. Retry two turns later.
+            if (ce && frame_delay != 0) begin
+                if (phase == DATA_IN && sectors_left > 1 && !missed_frame &&
+                    frame_delay == 28636 && offset < 2046) begin
+                    missed_frame <= 1;
+                    frame_delay <= outer_turn ? 23'd6614990 : 23'd5750000;
+                end else frame_delay <= frame_delay - 1'b1;
+            end
+            if (ce && q_delay != 0) q_delay <= q_delay - 1'b1;
             // Bit zero covers one sector. Allow the last byte to settle
             // before releasing it. Bit one stays set until software stops it.
             if (ce && dma_tail != 0) begin
@@ -465,7 +594,9 @@ module pce_cd #(
             end
             if (wr && addr == 11) begin
                 dma <= wdata;
-                dma_tail <= 0;
+                // Single-sector DMA only arms while the drive offers
+                // bytes. Between sectors the idle timeout clears bit 0.
+                dma_tail <= wdata[0] && phase != DATA_IN ? 10'd528 : 10'd0;
             end
             if (select_drive) begin
                 transfer_done <= 0;
@@ -475,10 +606,17 @@ module pce_cd #(
             if (accept) ack_held <= 1;
             if (advance) ack_held <= 0;
             case (phase)
-                FREE: if (select_drive) begin
+                // Selection takes ownership of the bus, not the audio
+                // transport. Position requests can preempt an outstanding
+                // play command without canceling the pending completion.
+                FREE, PLAY_WAIT, SEEK: if (select_drive) begin
                     phase <= COMMAND;
                     failed <= 0;
                     cmd_index <= 0;
+                end else if ((audio_finished && play_mode == 2) || end_mark) begin
+                    phase <= STATUS;
+                end else if (phase == SEEK && seek_delay == 0) begin
+                    phase <= STATUS;
                 end
                 COMMAND: begin
                     // Sample the initiator's byte on ACK assertion. Drop
@@ -519,12 +657,15 @@ module pce_cd #(
                                     rewind_audio();
                                     playing <= 0;
                                     paused <= 0;
+                                    pause_complete <= 0;
+                                    pause_delay <= 0;
                                     lba <= read_start;
                                     scan_track <= last_track;
                                     sectors_left <= read_count;
                                     offset <= 0;
                                     frame_delay <= 0;
-                                    phase <= FILL;
+                                    seek_delay <= 20'd111000;
+                                    phase <= SPIN_UP;
                                 end
                             end
                             8'hd8: begin // audio start
@@ -532,12 +673,20 @@ module pce_cd #(
                                     check_condition(8'h05, 8'h24);
                                 else begin
                                     rewind_audio();
+                                    pause_complete <= 0;
+                                    pause_delay <= 0;
                                     play_start <= target;
                                     play_end <= leadout;
                                     lba <= target;
                                     scan_track <= last_track;
                                     play_mode <= arg1[1] ? 2'd2 : 2'd3;
                                     playing <= |arg1[1:0];
+                                    phase <= SEEK;
+                                    // A cue settles before the requested frame. A
+                                    // new selection can interrupt the seek.
+                                    seek_delay <= |arg1[1:0] ? 20'd111000 : 20'd429545;
+                                    cue_distance <= 4'd6;
+                                    q_delay <= 0;
                                     paused <= !(|arg1[1:0]);
                                 end
                             end
@@ -548,29 +697,49 @@ module pce_cd #(
                                     paused <= 0;
                                 end else if (!playing && !paused)
                                     check_condition(8'h05, 8'h2c);
-                                else if (!target_valid || target > leadout || target <= lba)
+                                else if (!target_valid || target > leadout || target < lba)
                                     check_condition(8'h05, 8'h24);
                                 else begin
-                                    play_end <= target;
+                                    // D9 names the last audible sector, while
+                                    // the table supplies an exclusive lead-out.
+                                    play_end <= target >= leadout ? leadout : target + 1'b1;
+                                    if (arg1[1:0] == 2 || arg1[1:0] == 1)
+                                        phase <= PLAY_WAIT;
+                                    else begin
+                                        // Immediate mode still needs a controller service interval.
+                                        seek_delay <= 20'd4295;
+                                        phase <= SEEK;
+                                    end
+                                    q_delay <= 0;
                                     play_mode <= arg1[1:0];
                                     paused <= 0;
                                     playing <= 1;
                                 end
                             end
-                            8'hda: begin // pause, resume at this sector
-                                if (!playing && !paused)
+                            8'hda: begin // halt; resuming requires a fresh D8
+                                if (!playing)
                                     check_condition(8'h05, 8'h2c);
                                 else begin
                                     rewind_audio();
-                                    paused <= 1;
+                                    paused <= 0;
                                     playing <= 0;
+                                    pause_delay <= 20'd536932;
+                                    pause_complete <= 0;
                                 end
                             end
                             8'hdd: begin // READ SUBCHANNEL Q
                                 snapshot <= lba;
-                                probe <= last_track;
-                                q_state <= playing ? 8'd0 : paused ? 8'd2 : 8'd3;
-                                phase <= FIND_TRACK;
+                                q_state <= paused && seek_delay != 0 ? 8'd3 :
+                                           playing ? 8'd0 : paused ? 8'd2 :
+                                           pause_complete ? 8'd1 : 8'd3;
+                                // Playing subchannel reports are refreshed at
+                                // the sector cadence, independently of SCSI ACK.
+                                if (paused || (playing && q_delay != 0))
+                                    phase <= WAIT_Q;
+                                else begin
+                                    phase <= FIND_TRACK;
+                                    if (playing) q_delay <= 20'd286363;
+                                end
                             end
                             8'hde: case (arg1) // GET DIRECTORY
                                 0: begin
@@ -598,14 +767,26 @@ module pce_cd #(
                         endcase
                     end
                 end
-                FIND_TRACK: begin
-                    if (probe > 1 && entry[20:0] > snapshot)
-                        probe <= probe - 1'b1;
-                    else begin
-                        reply <= {q_state, entry[21] ? 8'h41 : 8'h01, bcd(probe), 8'h01, 112'd0};
-                        relative_time <= 1;
-                        format_msf(snapshot >= entry[20:0] ? snapshot - entry[20:0] : 21'd0);
+                // While cued the pickup scans up to five frames before
+                // the target and jumps back one revolution. Consecutive
+                // subchannel requests wait for a fresh Q frame.
+                WAIT_Q: if (q_delay == 0 || (!paused && !playing)) begin
+                    if (paused) begin
+                        snapshot <= lba >= {17'd0, cue_distance} ?
+                                    lba - {17'd0, cue_distance} : 21'd0;
+                        cue_distance <= cue_distance == 5 ? backstep : cue_distance - 1'b1;
+                        q_delay <= cue_distance == 5 ? 20'd536932 : 20'd286363;
+                    end else begin
+                        snapshot <= lba;
+                        q_delay <= 20'd286363;
+                        if (!playing) q_state <= 3;
                     end
+                    phase <= FIND_TRACK;
+                end
+                FIND_TRACK: if (position_ready) begin
+                    reply <= {q_state, identity_q, 112'd0};
+                    relative_time <= 1;
+                    format_msf(elapsed_q);
                 end
                 FORMAT_TIME: begin
                     // Share a sequential converter between TOC and sub-Q.
@@ -627,6 +808,7 @@ module pce_cd #(
                         phase <= REPLY;
                     end
                 end
+                SPIN_UP: if (seek_delay == 0) phase <= FILL;
                 FILL: begin
                     if (scan_track == 0 && !data_track)
                         check_condition(8'h05, 8'h64); // illegal mode for track
@@ -637,7 +819,8 @@ module pce_cd #(
                 end
                 WAIT_FRAME: if (frame_delay == 0) begin
                     phase <= DATA_IN;
-                    frame_delay <= 19'd286363;
+                    frame_delay <= 23'd286363;
+                    missed_frame <= 0;
                 end
                 DATA_IN: if (consume) begin
                     offset <= next_offset;
@@ -654,7 +837,16 @@ module pce_cd #(
                         end
                     end
                 end
-                REPLY: if (consume) begin
+                REPLY: if (playing && play_mode == 1 && opcode == 8'hd9) begin
+                    // A repeat request can be preempted before the byte
+                    // is taken. Complete the next pass without looping.
+                    if (select_drive) begin
+                        phase <= COMMAND;
+                        cmd_index <= 0;
+                        failed <= 0;
+                        play_mode <= 3;
+                    end else if (consume) phase <= PLAY_WAIT;
+                end else if (consume) begin
                     reply <= {reply[135:0], 8'h00};
                     reply_count <= reply_count - 1'b1;
                     if (reply_count == 1) begin
@@ -662,13 +854,25 @@ module pce_cd #(
                         transfer_done <= 1;
                     end
                 end
-                STATUS: if (advance) phase <= MESSAGE;
+                STATUS: if (advance) begin
+                    interrupted_reply <= 0;
+                    end_mark <= 0;
+                    if (!interrupted_reply) phase <= MESSAGE;
+                end
                 MESSAGE: if (advance) begin
                     phase <= FREE;
                     transfer_done <= 0;
                 end
                 default: phase <= FREE;
             endcase
+            // Mode 2 can complete while the Q response is being built.
+            // Retain a bus byte only when REQ has actually exposed it.
+            if (opcode == 8'hdd && audio_finished && play_mode == 2 &&
+                (phase == WAIT_Q || phase == FIND_TRACK ||
+                 phase == FORMAT_TIME || phase == REPLY)) begin
+                interrupted_reply <= phase == REPLY && !consume;
+                phase <= STATUS;
+            end
         end
     end
 

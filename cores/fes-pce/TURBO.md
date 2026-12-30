@@ -106,12 +106,94 @@ Port `284a274` ran package `a45811c7f5df31e6820766f3ce5d0b7b7601e6b497531ffd6c6e
 | video/vram.pce | 0/20 | 17/20 | 14, 15, 19 |
 | Total | 114/256 | 235/256 | |
 
+## Fast raster and CD controller
+
+Portable `1ba8667` passed **256/256** in the queued Verilator run
+on all 14 scored cartridges. Sprite collision timing, group 17 of
+the sprite ROM, passed along with the 512-dot display latch and SATB
+transfer checks. DE25 port `52fb785` contains the same portable tree.
+
+On DE25-461, FES `5f6eb89` loaded package
+`e064706b5e09a6cf8110eb712368f0c33d250b91820f6166ae9160e8009a408d`.
+All 17 cartridges launched. The 14 scored raw 256 × 224 final frames
+matched simulation. The menu returned, the boot ID stayed the same and
+all 21 restore checks passed. The map ROM showed page 5. The SuperGrafx
+visual frame was only 32 × 1. All three visual ROMs remain unscored.
+
+| ROM | Simulation | DE25 |
+|---|---:|---:|
+| cpu/bus.pce | 15/15 | 15/15 |
+| cpu/cpu.pce | 22/22 | 22/22 |
+| cpu/interrupts.pce | 22/22 | 22/22 |
+| cpu/timer.pce | 20/20 | 20/20 |
+| supergrafx/dual.sgx | 18/18 | 18/18 |
+| supergrafx/vpc.sgx | 12/12 | 12/12 |
+| video/dma.pce | 22/22 | 22/22 |
+| video/geometry.pce | 20/20 | 20/20 |
+| video/raster.pce | 14/14 | 14/14 |
+| video/satb.pce | 18/18 | 18/18 |
+| video/sprites.pce | 22/22 | 22/22 |
+| video/vce.pce | 16/16 | 16/16 |
+| video/vdc.pce | 15/15 | 15/15 |
+| video/vram.pce | 20/20 | 20/20 |
+| Total | 256/256 | 256/256 |
+
+### CD diagnostic
+
+The locally supplied test disc and Japanese System Card 3.0 ran in
+console simulation using a multi-track table and raw sectors. Each
+number below is a one-based CD group. The result reader recorded
+all 55 entries. State 2 means a failed check. State 5 means the drive
+returned an error before the test could start. Both count against the total.
+
+| Result | Simulation | Groups |
+|---|---:|---|
+| Pass | 37 | 1–24, 26–31, 35–38, 41, 51–52 |
+| Fail | 15 | 25, 32–34, 39–40, 42–43, 47–50, 53–55 |
+| CD audio drive errors | 3 | 44–46 |
+
+The DE25 CD rerun on `52fb785` used the same admitted package and
+the local System Card and test cue described below. The raw 256 × 224
+summary at capture 59 showed **37 pass, 18 fail**, up from **8/55**.
+It reported no Arcade Card. Those optional tests are outside the 55.
+The three drive errors count in the six CD audio failures in simulation.
+The kit summary only reports totals
+by category. Individual failing IDs above come from simulation.
+
+| DE25 CD category | Pass | Fail |
+|---|---:|---:|
+| Registers | 5 | 0 |
+| ADPCM memory | 9 | 0 |
+| ADPCM playback | 10 | 0 |
+| ADPCM transfer | 3 | 1 |
+| Commands | 3 | 3 |
+| Data | 4 | 2 |
+| CD audio | 1 | 6 |
+| Sound and subcode | 2 | 6 |
+| Total | 37 | 18 |
+
+**DE25 CD repeat.** The pool assigned DE25-CBL for an independent run
+of the same package and disc. Its summary matched **37/55**. Both raw
+captures at sample 59 have SHA-256
+`1dd9b1bed0352a733e7ab9ae8d3df26d115fb966e092bac27d7e391a759db349`.
+The repeat returned to the menu with all 21 restore checks passing
+and the boot ID unchanged. The CD suite still has 18 non-passes.
+
+The first run on DE25-461 remains diagnostic. Its package list and
+menu returned with an unchanged boot ID, but the software bundle differed
+from baseline (`after_bundle`, 20/21 checks passed). The pool later
+recorded a verified baseline recovery for that kit.
+
+The DE25 ISO adapter exposes one data track. Raw-sector simulation and
+kit results therefore have different media coverage. The CD score and
+three visual cartridges are separate from the 256 cartridge groups.
+
 ## VDC arbitration
 
 Portable `5650d2f` ran the 14 scored cartridges with the queued
 `make turbo` target. The diagnostic run preceding the DESR write-enable fix
 measured 585 CPU cycles in sprite group 17, check 6
-against 579 expected at the fastest dot clock. The suite still fails.
+against 579 expected at the fastest dot clock. That group failed on this earlier revision.
 
 DE25 port `34bdfe9` on FES `5f6eb89` ran package
 `9e554b6f9ef45402cba82a4f73c5309676adaa39f00803e8acb7071a438be92d`.
