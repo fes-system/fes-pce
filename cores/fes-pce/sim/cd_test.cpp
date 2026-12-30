@@ -389,6 +389,20 @@ void adpcm() {
 
 void cdda() {
     mask(0x20);
+    // A data sector advances the pickup without a sample provider.
+    // The second Q command waits on the next frame when playback ends.
+    command({0xd8,0,0,0,0,0,0,0,0,0});
+    finish();
+    command({0xd9,2,0,0,0,0,0,0,0,0});
+    command({0xdd,0,0,0,0,0,0,0,0,0});
+    reply({0,0x41,1,1,0,0,0,0,2,0});
+    command({0xdd,0,0,0,0,0,0,0,0,0});
+    CHECK(phase() == 0x88);
+    wait_phase(0xd8, 290000);
+    CHECK(cd.irq);
+    finish();
+    CHECK(!cd.irq && phase() == 0);
+
     command({0xd8,0,2,0,0,0,0,0,0,0x80}); // cue track 2
     finish();
     CHECK(!cd.request && cd.lba == 9000);

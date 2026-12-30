@@ -865,10 +865,12 @@ module pce_cd #(
                 end
                 default: phase <= FREE;
             endcase
-            // Mode 2 completion owns the bus even if a subchannel byte
-            // is outstanding. Preserve that byte through the first ACK.
-            if (phase == REPLY && opcode == 8'hdd && audio_finished && play_mode == 2) begin
-                interrupted_reply <= !consume;
+            // Mode 2 can complete while the Q response is being built.
+            // Retain a bus byte only when REQ has actually exposed it.
+            if (opcode == 8'hdd && audio_finished && play_mode == 2 &&
+                (phase == WAIT_Q || phase == FIND_TRACK ||
+                 phase == FORMAT_TIME || phase == REPLY)) begin
+                interrupted_reply <= phase == REPLY && !consume;
                 phase <= STATUS;
             end
         end
