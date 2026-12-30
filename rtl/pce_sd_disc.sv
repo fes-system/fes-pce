@@ -21,7 +21,7 @@ module pce_sd_disc (
     input  logic [12:0] sd_addr,
     input  logic [15:0] sd_data
 );
-    typedef enum logic [2:0] {START, DIRECTORY, EMIT, INDEX, ADDRESS, READY, RECEIVE} state_t;
+    typedef enum logic [2:0] {START, DIRECTORY, EMIT, INDEX, ADDRESS, READY, RECEIVE, ISO} state_t;
     state_t state;
     // The verified runtime supplies the leadout and track count in word
     // zero, then one little-endian 32-bit start LBA per track (bit 31=data).
@@ -32,7 +32,7 @@ module pce_sd_disc (
     // tracks. Count them in bits 30:24. Position words start at 100.
     logic [6:0] last_track, track, left;
     logic [7:0] point;
-    wire [6:0] extra = mixed && track != 0 ? entry[30:24] : 7'd0;
+    wire [6:0] extra = track != 0 ? entry[30:24] : 7'd0;
     wire [7:0] after_points = point + {1'b0, extra};
     wire [6:0] next_track = track + 1'b1;
     logic [6:0] lookup;
@@ -45,11 +45,11 @@ module pce_sd_disc (
         else if (state == ADDRESS)
             lookup = left > 1 ? point[6:0] + 1'b1 : next_track;
     end
-    assign toc_we = !reset && (state == EMIT || state == INDEX || state == ADDRESS);
+    assign toc_we = !reset && (state == ISO || state == EMIT || state == INDEX || state == ADDRESS);
     assign toc_track = state == INDEX ? 7'd126 : state == ADDRESS ? 7'd127 : track;
     assign toc_lba = state == INDEX ? {14'd0, entry[30:24]} :
-                     mixed ? entry[20:0] : (track == 0 ? sectors : 21'd0);
-    assign toc_data = !mixed || entry[31];
+                     state == ISO ? (track == 0 ? sectors : 21'd0) : entry[20:0];
+    assign toc_data = state == ISO || entry[31];
     assign mounted = state == READY || state == RECEIVE;
 
     // Consecutive LBAs alternate RAM banks. During playback the other bank
@@ -120,7 +120,7 @@ module pce_sd_disc (
                     track <= 0;
                     point <= 100;
                     if (sectors == 0) state <= READY;
-                    else if (!mixed) state <= EMIT;
+                    else if (!mixed) state <= ISO;
                     else begin
                         sd_rd <= 1;
                         sd_lba <= 0;
@@ -128,6 +128,12 @@ module pce_sd_disc (
                         words <= 0;
                         state <= DIRECTORY;
                     end
+                end
+                // Emit the two synthetic ISO records without routing the
+                // mount format through the CUE transition counter.
+                ISO: begin
+                    if (track == 0) track <= 1;
+                    else state <= READY;
                 end
                 DIRECTORY: if (complete) begin
                     if (words == expected && entry[23:0] == {3'd0,sectors} &&
