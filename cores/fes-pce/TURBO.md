@@ -7,6 +7,53 @@ has 14 scored cartridges. A group passes when all its checks pass. A suite
 passes only with every group green. A SYNC row counts as failed. Record the
 three visual cartridges and the CD separately. Use locally supplied media.
 
+## DATA / LATE BYTE
+
+The board simulation connects the console to the DE25 SD reader.
+It delays acknowledgement of every four-block data burst by 42,955
+master ticks (about 2 ms at 21.47727 MHz). This models SD latency.
+The test disc independently pauses the CPU before byte 2046.
+
+Port `01c705f` reproduced the kit failure in group 40, check 09
+(`00` normal intervals, minimum `04`). The earlier console-only model
+delivered data immediately and missed it. Starting the next data read
+in the other RAM bank while the current sector streams out passed all
+12 checks. The simulated pickup deadline is unchanged.
+
+Adapter `6a2c3ab` (DE25 pin `6816194`) passed **55/55 CD groups**
+and **771/771 checks** in the delayed simulation using the same cue
+sheet, disc and System Card as the D9 run below. The baseline trace
+recorded the failure in group 40 and was interrupted
+during group 46, so it has no full-suite score.
+
+The fresh cartridge sweep passed **256/256 groups** across the 14 scored
+ROMs in simulation. The three visual ROMs are unscored.
+
+### DE25 disc result
+
+DE25-461 passed **55/55 CD groups** with package
+`54f9077c22671145cd64f928a3714b0784b4c69f7606103290bcf19df76b6fba`.
+The raw 256 × 224 screen changed from 05/01 to 06/00 for DATA and
+from 54/01 to 55/00 overall (pass/fail). All other category totals
+matched the earlier D9 run. The kit reports groups, while simulation
+also reports individual checks. No optional Arcade Card was present.
+
+The fit used FES `5f6eb89`, the CD host and runtime `ecaa325`
+and the original cue sheet. Timing admission passed with zero
+unreviewed rule failures. The raw PPM files `wait-59`, `04` and `07`
+had SHA-256 `9e99562e511c5d996a90c1ed92f1ffa063b9e058ad10038ca4aeffb0172594eb`.
+
+### DE25 cartridges and restore
+
+The same package passed **256/256 groups** across 14 scored cartridges
+on DE25-461. All three visual cartridges launched and remain unscored.
+Each scored group had a green marker and no red marker on its raw frame.
+
+The CD and cartridge sweeps had separate FIFO claims. The CD run used
+the managed cue reader, and cartridges used the kit baseline. Both
+returned to the menu with their original package list and software,
+an unchanged boot ID and **21/21 restore checks** passing in each run.
+
 ## CD rerun after the D9 fix
 
 Portable `b1f63cc` (merged as `f635f9d`) passed **55/55 CD groups and
