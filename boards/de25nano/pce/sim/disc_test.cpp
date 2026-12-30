@@ -40,11 +40,16 @@ int main() {
         d.sd_ack = d.sd_wr = 0;
         tick();
     };
-    auto directory = [&](unsigned count) {
+    auto directory = [&](unsigned count, bool indexed = false) {
         expect(0,1);
         begin();
         for (unsigned i = 0; i < 128; ++i) {
             uint32_t entry = i ? ((i & 1u) << 31) | (i-1) : (count << 24) | d.sectors;
+            if (indexed && i == 1) entry = 0x02000001;
+            if (indexed && i == 2) entry = 0x81000004;
+            if (indexed && i == 100) entry = 0x81000001;
+            if (indexed && i == 101) entry = 0x82000002;
+            if (indexed && i == 102) entry = 3;
             send(i*2,entry);
             send(i*2+1,entry >> 16);
         }
@@ -95,8 +100,15 @@ int main() {
     d.reset = d.mixed = 1;
     tick();
     d.reset = 0;
-    directory(2);
-    for (int i=0; i<3; ++i) tick();
+    directory(2, true);
+    struct Record { unsigned track, lba, flag; };
+    for (const Record& r : {Record{0,100,0}, {1,1,0}, {126,1,1}, {127,1,1},
+                            {126,2,1}, {127,2,1}, {2,4,1}, {126,0,0}, {127,3,0}}) {
+        check(d.toc_we && d.toc_track == r.track && d.toc_lba == r.lba &&
+              d.toc_data == r.flag && !d.mounted, "Q transition ordering");
+        tick();
+    }
+    check(!d.toc_we && d.mounted, "indexed mount");
     d.request = d.audio_sector = 1;
     expect(57,5);
     begin();
