@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Cartridge port tests with a stalled, single-beat DDR model.
+// All images are generated patterns.
 #include "Vpce_cart.h"
 #include <array>
 #include <cstdint>
 #include <cstdio>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 constexpr unsigned base = 0x06000000; // DDR addresses count 64-bit words
@@ -19,9 +21,15 @@ uint8_t pattern(unsigned offset, unsigned seed) {
     return uint8_t(37 * offset + 13 * (offset >> 8) + seed);
 }
 
+uint8_t flip(uint8_t b) {
+    uint8_t out = 0;
+    for (int i = 0; i < 8; ++i) out |= uint8_t(((b >> i) & 1) << (7-i));
+    return out;
+}
+
 struct Cart {
     Vpce_cart d;
-    std::array<uint8_t, image_size + 8> ram{};
+    std::array<uint8_t, 2*image_size + 512> ram{};
 
     Cart() {
         d.clk = d.req = d.busy = d.read_valid = d.download = d.load_wr = 0;
@@ -98,6 +106,43 @@ struct Cart {
             check(ram[i] == pattern(i, seed), "halfword byte order");
     }
 
+    // Load a dump and check that the console sees the card behind it.
+    void dump(const std::vector<uint8_t>& file, const std::vector<uint8_t>& card, bool usa) {
+        d.download = 1;
+        for (unsigned pos = 0; pos < file.size(); pos += 2) {
+            d.load_addr = pos;
+            d.load_word = file[pos] | (file[pos+1] << 8);
+            d.load_wr = 1;
+            edge();
+            d.load_wr = 0;
+            check(d.wr && d.ddr_addr == base + pos/8, "dump write");
+            ram[pos] = file[pos];
+            ram[pos+1] = file[pos+1];
+            edge();
+        }
+        d.download = 0;
+        for (int i = 0; i < 4 && !d.loaded; ++i) edge();
+        check(d.loaded && d.size == card.size(), "dump not admitted at the card's size");
+        check(bool(d.usa) == usa, "wrong console for this card");
+        const unsigned skip = unsigned(file.size() - card.size());
+        for (unsigned pos = 0; pos < card.size(); ++pos) {
+            d.addr = pos;
+            d.req = 1;
+            for (int i = 0; i < 8; ++i) {
+                edge();
+                if (!d.rd) continue;
+                const unsigned at = (d.ddr_addr - base) * 8;
+                check(at == (pos & ~7u) + skip, "wrong line behind the header");
+                uint64_t beat = 0;
+                for (unsigned b = 0; b < 8; ++b) beat |= uint64_t(ram[at+b]) << (8*b);
+                edge();
+                respond(beat);
+            }
+            check(d.ready && d.data == card[pos], "console sees the wrong byte");
+            d.req = 0;
+        }
+    }
+
     uint64_t issue_miss(unsigned pos) {
         d.addr = pos;
         d.req = d.busy = 1;
@@ -157,7 +202,7 @@ int main() {
     c.send(0, 4);
     c.reject_word(0); // repeated address
     c.reject_word(3); // unaligned
-    c.reject_word(0x280000);
+    c.reject_word(0x280200);
     c.finish(false);
 
     c.load(image_size, 5, true);
@@ -183,5 +228,25 @@ int main() {
     c.load(image_size, 0xb7, true);
     c.read(0x13, 0xb7, true);
     c.load(2, 0, false);
-    std::puts("PASS pce_cart: DDR stalls, byte lanes, 4 KiB aliases, invalid images, reload");
+
+    // Dumps with a copier header, reversed data lines, or both. The US
+    // check sits at an even or an odd address, or in the last five bytes.
+    for (unsigned bytes : {image_size, 2*image_size})
+    for (unsigned lock : {0u, 0x100u, 0x201u, image_size-7})
+    for (unsigned kind = 0; kind < 4; ++kind) {
+        std::vector<uint8_t> card(bytes);
+        for (unsigned i = 0; i < bytes; ++i) card[i] = pattern(i, 9);
+        card[0x1ffe] = 0x00;
+        card[0x1fff] = 0xe0;
+        static const uint8_t stub[5] = {0xad,0x00,0x10,0x29,0x40};
+        if (lock) for (unsigned i = 0; i < 5; ++i) card[lock+i] = stub[i];
+        std::vector<uint8_t> file;
+        if (kind & 1) file.assign(512, 0xff);
+        for (uint8_t b : card) file.push_back((kind & 2) ? flip(b) : b);
+        c.dump(file, card, lock || (kind & 2));
+    }
+    // An invalid vector in both orders leaves the data as it is.
+    std::vector<uint8_t> plain(image_size, 0x3c);
+    c.dump(plain, plain, false);
+    std::puts("PASS pce_cart: DDR stalls, byte lanes, 4 KiB aliases, invalid images, reload, headers, reversed and US cards");
 }

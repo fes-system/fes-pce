@@ -2,6 +2,7 @@
 // Drive the real shell hps_io file protocol and model an arbitrated DDR port.
 #include "Vshell_top.h"
 #include "disc_program.h"
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
@@ -138,4 +139,18 @@ int main(int argc, char **argv) {
     while (save[11] != 0x5a) step();
     check(save[6] == 3 && save[7] == 242 && save[1] == 0x55, "ISO or SGX mismatch");
     std::puts("hps_io + DDR model: SGX reload, ISO mount, SD blocks 28-31 and READ(6) passed");
+
+    // Auto picks the console from the card. The option overrides it.
+    auto console = [&](unsigned choice) {
+        d.user_io = 1; send(0x1e); send(choice << 3); end();
+        for (int i = 0; i < 32; ++i) step();
+        return bool(d.usa);
+    };
+    load(image, 0);
+    check(!console(0) && !console(1) && console(2), "wrong console for an unlocked card");
+    static const uint8_t lock[5] = {0xad,0x00,0x10,0x29,0x40};
+    std::copy(lock, lock + 5, image.begin() + 0x7001);
+    load(image, 0);
+    check(console(0) && !console(1) && console(2), "wrong console for a US card");
+    std::puts("hps_io + DDR model: console follows the card and the option");
 }

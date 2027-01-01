@@ -8,7 +8,7 @@ module emu (
         "F0,PCE,HuCard or System Card;",
         "F1,SGX,SuperGrafx;",
         "S0,ISO,Data disc;",
-        "O1,Console,Japan,USA;",
+        "O34,Console,Auto,Japan,USA;",
         "O2,SuperGrafx,Auto,Force;",
         "R0,Reset;",
         "J,I,II,Select,Run;",
@@ -57,10 +57,10 @@ module emu (
 
     wire [21:0] rom_addr, rom_size;
     wire [7:0] rom_data;
-    wire rom_req, rom_ready;
+    wire rom_req, rom_ready, us_card;
     pce_cart cart (
         .clk, .reset(hard_reset), .download, .load_wr, .load_addr, .load_word,
-        .load_wait, .loaded, .size(rom_size), .addr(rom_addr), .req(rom_req),
+        .load_wait, .loaded, .usa(us_card), .size(rom_size), .addr(rom_addr), .req(rom_req),
         .ready(rom_ready), .data(rom_data),
         .busy(DDRAM_BUSY), .read_valid(DDRAM_DOUT_READY), .read_data(DDRAM_DOUT),
         .rd(DDRAM_RD), .wr(DDRAM_WE), .ddr_addr(DDRAM_ADDR),
@@ -71,7 +71,8 @@ module emu (
 
     logic sgx, tick;
     // Switch the RAM map and region straps only across a console reset.
-    wire [1:0] selected_mode = {sgx || status[2], status[1]};
+    wire usa = status[4:3] == 2'd2 || (status[4:3] == 2'd0 && us_card);
+    wire [1:0] selected_mode = {sgx || status[2], usa};
     logic [1:0] mode;
     logic [20:0] sectors;
     logic [11:0] clear_addr;
