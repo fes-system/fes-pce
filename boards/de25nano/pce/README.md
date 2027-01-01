@@ -4,7 +4,8 @@
 
 The [DE25 adapter](PCE.sv) accepts a HuCard or System Card in slot 0 and
 SuperGrafx in slot 1. It uses the shell's HPS DDR window and a one-track
-ISO slot. Load the card first and then mount the ISO. Replacing a loaded
+ISO slot. **Console** is Auto by default and follows the `usa` output of
+[pce_cart](../../../cores/fes-pce/rtl/pce_cart.sv). Load the card first and then mount the ISO. Replacing a loaded
 card detaches the old disc. A region or SuperGrafx mode change resets the
 console. Downloads clear backup RAM. Soft resets preserve it.
 It does not yet export saves or implement the FES mixed-disc transport.

@@ -54,7 +54,10 @@ uses a byte address. Supply the selected byte while `rom_ready` is high,
 or leave ready low until available. A miss stalls the CPU. Video and sound
 continue running. The console adds one CPU wait cycle on video accesses.
 
-Supply a headerless, normalized image. Supported address maps are powers of
+`pce_console` takes a headerless, normalized image. `pce_cart` accepts a dump
+with a 512-byte copier header or with reversed data bits and serves the
+normalized card. Its `usa` output is high for a card that holds the US console
+check (`LDA $1000`, `AND #$40`) or was read out reversed. Supported address maps are powers of
 two from 8 KiB through 1 MiB, split 384/768 KiB and banked 2.5 MiB. On CD,
 supply a user-owned System Card as ROM. The core provides 64 KiB CD RAM and
 192 KiB extra System Card RAM. Load the track table after reset as in
