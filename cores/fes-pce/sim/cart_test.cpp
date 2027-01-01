@@ -231,13 +231,17 @@ int main() {
 
     // Dumps with a copier header, reversed data lines, or both. The US
     // check sits at an even or an odd address, or in the last five bytes.
+    // A reset page of $FF looks the same reversed, so there only the US
+    // check can tell.
     for (unsigned bytes : {image_size, 2*image_size})
     for (unsigned lock : {0u, 0x100u, 0x201u, image_size-7})
+    for (unsigned page : {0xe0u, 0xffu})
     for (unsigned kind = 0; kind < 4; ++kind) {
+        if (page == 0xff && !lock && (kind & 2)) continue;
         std::vector<uint8_t> card(bytes);
         for (unsigned i = 0; i < bytes; ++i) card[i] = pattern(i, 9);
         card[0x1ffe] = 0x00;
-        card[0x1fff] = 0xe0;
+        card[0x1fff] = uint8_t(page);
         static const uint8_t stub[5] = {0xad,0x00,0x10,0x29,0x40};
         if (lock) for (unsigned i = 0; i < 5; ++i) card[lock+i] = stub[i];
         std::vector<uint8_t> file;

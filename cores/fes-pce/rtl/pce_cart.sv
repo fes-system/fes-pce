@@ -31,7 +31,7 @@ module pce_cart (
     logic header, reversed;
     logic [7:0] page_plain, page_header;
     logic [31:0] tail;
-    logic lock;
+    logic lock, lock_reversed;
 
     function automatic logic [7:0] flip(input logic [7:0] b);
         flip = {b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7]};
@@ -42,13 +42,16 @@ module pce_cart (
 
     // At reset only page 7 is mapped, so a reset vector points to $E000 or
     // above. A card that does so only with its bits reversed is reversed.
+    // $FF reads the same in both orders, so the console check counts too.
     wire [7:0] vector_page = header ? page_header : page_plain;
-    wire backwards = vector_page < 8'he0 && flip(vector_page) >= 8'he0;
+    wire backwards = (vector_page < 8'he0 && flip(vector_page) >= 8'he0) ||
+                     lock_reversed;
 
     // US cards test the console with LDA $1000, AND #$40. Look for these
-    // five bytes at both alignments. Only US cards are read out reversed,
-    // so that order needs no search of its own.
+    // five bytes at both alignments and in both bit orders. Only US cards
+    // are read out reversed.
     localparam logic [39:0] LOCK = 40'hAD_00_10_29_40;
+    localparam logic [39:0] LOCK_REVERSED = 40'hB5_00_08_94_02;
     wire [47:0] recent = {loading ? tail : 32'd0,load_word[7:0],load_word[15:8]};
 
     wire [63:0] filled = reversed ? flip_line(read_data) : read_data;
@@ -82,6 +85,7 @@ module pce_cart (
             header <= 0;
             reversed <= 0;
             lock <= 0;
+            lock_reversed <= 0;
             page_plain <= 0;
             page_header <= 0;
         end else begin
@@ -105,6 +109,7 @@ module pce_cart (
                     header <= 0;
                     reversed <= 0;
                     lock <= 0;
+                    lock_reversed <= 0;
                 end
                 if (load_wr) begin
                     if (load_addr != (loading ? {5'd0,size} : 27'd0) ||
@@ -117,6 +122,8 @@ module pce_cart (
                         size <= load_addr[21:0] + 22'd2;
                         tail <= recent[31:0];
                         if (recent[47:8] == LOCK || recent[39:0] == LOCK) lock <= 1;
+                        if (recent[47:8] == LOCK_REVERSED || recent[39:0] == LOCK_REVERSED)
+                            lock_reversed <= 1;
                         if (load_addr == 27'h1ffe) page_plain <= load_word[15:8];
                         if (load_addr == 27'h21fe) page_header <= load_word[15:8];
                     end
