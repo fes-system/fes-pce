@@ -15,7 +15,7 @@ module shell_top (
     input logic [63:0] dd_read,
     input logic dd_busy, dd_valid,
     output logic [7:0] red, green, blue,
-    output logic pixel_ce, de,
+    output logic pixel_ce, de, usa,
     output logic [15:0] audio_l, audio_r
 );
     wire [45:0] bus;
@@ -28,6 +28,7 @@ module shell_top (
     assign save_wr = machine.machine.backup_write;
     assign save_addr = machine.machine.backup_addr;
     assign save_data = machine.machine.wdata;
+    assign usa = machine.mode[0];
     emu machine (
         .CLK_50M(clk), .RESET(reset), .HPS_BUS(bus),
         .DDRAM_ADDR(dd_addr), .DDRAM_RD(dd_rd), .DDRAM_WE(dd_wr),

@@ -52,9 +52,11 @@ git archive --format=tar.gz --prefix=fes-pce/ -o fes-pce.tar.gz HEAD:cores/fes-p
 
 ## Status and origin
 
-The DE25 port runs headerless PC Engine and TurboGrafx-16 HuCards
-(`.pce`) and SuperGrafx cartridges (`.sgx`). For US cartridges select
-**Console** then **USA**. The [CD adapter](boards/de25nano/pce/README.md#launch-a-cd)
+The DE25 port runs PC Engine and TurboGrafx-16 HuCards (`.pce`) and
+SuperGrafx cartridges (`.sgx`). It skips a 512-byte copier header,
+corrects US dumps with reversed data bits and picks the US console for cards
+that need it. To choose it yourself, set **Console** in the core options. The
+[CD adapter](boards/de25nano/pce/README.md#launch-a-cd)
 uses a separate PC Engine CD library and a user-supplied System Card.
 The DE25 Linux port supports cartridge and CD play. The [kit results](fes/tested.toml)
 identify the tested packages. The DE25 tests covered
