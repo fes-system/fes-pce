@@ -18,7 +18,7 @@ qualifier = """The cartridge cache, ISO byte stream and console enable registers
 [[basis]]
 rule = "TMC-20602"
 name = "media-mount-reset-enable"
-count = 1
+count = 2
 minimum = 0
-match = { 0 = '<emu>host\|img_mounted\[0\]' }
-qualifier = """The single hps_io disc slot pulses img_mounted[0] on clk_sys. PCE.sv uses that pulse on the same clock to latch the sector count and reset the console for a media change. TMC-20602 measures the spread of those endpoints. The routed setup and hold checks still apply."""
+match = { 0 = '<emu>host\|img_mounted\[0\](?:~DUPLICATE)?' }
+qualifier = """The single hps_io disc slot pulses img_mounted[0] on clk_sys. PCE.sv uses that pulse on the same clock to latch the sector count and reset the console for a media change. The fitter may keep one copy of the register, with the same clock and the same input. TMC-20602 measures the spread of those endpoints. The routed setup and hold checks still apply."""
