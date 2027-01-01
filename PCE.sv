@@ -12,7 +12,9 @@ module emu (
         "O2,SuperGrafx,Auto,Force;",
         "R0,Reset;",
         "J,I,II,Select,Run;",
-        "jn,A,B,Select,Start;"
+        // FES: a pad's A, B, X, Y are its bottom, right, left and top buttons, so each
+        // PC Engine button is where a real pad has it: II left of I. Upstream: A,B.
+        "jn,B,A,Select,Start;"
     };
     wire clk;
     pll pll (.refclk(CLK_50M), .rst(1'b0), .locked(), .outclk_0(clk));
