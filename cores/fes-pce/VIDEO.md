@@ -39,7 +39,7 @@ running. The active-high `irq` connects to IRQ1.
 
 | Offset | Function |
 | --- | --- |
-| `$000–$003` | VDC1 index and status, low and high data |
+| `$000–$003` | VDC1 index and status, low and high data. `$001` reads as 0 |
 | `$008–$00F` | SuperGrafx priorities, two window positions and ST0–2 destination |
 | `$010–$013` | SuperGrafx VDC2 |
 | `$018–$01F` | SuperGrafx open bus, reads as `$FF` |
