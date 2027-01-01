@@ -106,8 +106,7 @@ struct Cart {
             check(ram[i] == pattern(i, seed), "halfword byte order");
     }
 
-    // Load a dump and check that the console sees the card behind it.
-    void dump(const std::vector<uint8_t>& file, const std::vector<uint8_t>& card, bool usa) {
+    void load_file(const std::vector<uint8_t>& file) {
         d.download = 1;
         for (unsigned pos = 0; pos < file.size(); pos += 2) {
             d.load_addr = pos;
@@ -122,6 +121,11 @@ struct Cart {
         }
         d.download = 0;
         for (int i = 0; i < 4 && !d.loaded; ++i) edge();
+    }
+
+    // Load a dump and check that the console sees the card behind it.
+    void dump(const std::vector<uint8_t>& file, const std::vector<uint8_t>& card, bool usa) {
+        load_file(file);
         check(d.loaded && d.size == card.size(), "dump not admitted at the card's size");
         check(bool(d.usa) == usa, "wrong console for this card");
         const unsigned skip = unsigned(file.size() - card.size());
@@ -248,6 +252,20 @@ int main() {
         if (kind & 1) file.assign(512, 0xff);
         for (uint8_t b : card) file.push_back((kind & 2) ? flip(b) : b);
         c.dump(file, card, lock || (kind & 2));
+    }
+    // The check must not join the end of one dump to the start of the next.
+    // The shell raises download well before the first word.
+    for (bool reversed : {false, true}) {
+        static const uint8_t stub[5] = {0xad,0x00,0x10,0x29,0x40};
+        std::vector<uint8_t> first(image_size, 0x3c), second(image_size, 0x3c);
+        second[0x1fff] = 0xff;
+        for (unsigned i = 0; i < 4; ++i)
+            first[image_size-4+i] = reversed ? flip(stub[i]) : stub[i];
+        second[0] = reversed ? flip(stub[4]) : stub[4];
+        c.load_file(first);
+        c.d.download = 1;
+        for (int i = 0; i < 4; ++i) c.edge();
+        c.dump(second, second, false);
     }
     // An invalid vector in both orders leaves the data as it is.
     std::vector<uint8_t> plain(image_size, 0x3c);

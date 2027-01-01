@@ -104,6 +104,7 @@ module pce_cart (
                 loading <= 1;
                 if (!loading) begin
                     bad <= 0;
+                    tail <= 0;
                     size <= 0;
                     usa <= 0;
                     header <= 0;
