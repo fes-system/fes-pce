@@ -6,7 +6,9 @@ The [DE25 adapter](../../../PCE.sv) accepts a HuCard or System Card in
 file slot 0 and SuperGrafx in file slot 1. It uses the shell's HPS DDR
 window for the card and the read-only S0 slot for a CD-ROM. A region or
 SuperGrafx mode change resets the console. Downloads clear backup RAM.
-Soft resets preserve it. There is no save export.
+Soft resets preserve it. There is no save export. **Console** is Auto by
+default and follows the `usa` output of
+[pce_cart](../../../cores/fes-pce/rtl/pce_cart.sv).
 
 ## Launch a CD
 
@@ -68,7 +70,7 @@ export FES_DIR="$PWD/../fes"
 make -C boards/de25nano/pce test
 ```
 
-For a cartridge launch, give FogCast a headerless `.pce` image or a
+For a cartridge launch, give FogCast a `.pce` image or a
 `.sgx` image for SuperGrafx. The shell reads the file name extension to
 choose the slot. The pad maps A and B to I and II, Select to Select,
 and Start to Run. No game or System Card is distributed with this port.
