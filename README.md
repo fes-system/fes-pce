@@ -58,8 +58,14 @@ in the core options. A region change resets the machine.
 [Cartridge results](fes/tested.toml) distinguish a launch from actual play.
 The [DE25 run record](https://github.com/fes-system/fes/pull/1394#issuecomment-8116654326)
 identifies the sealed package and the controls tested. These are short trials.
-The package does not expose CD loading or save export. CD tests here use
-synthetic data. Commercial System Card boot remains unverified.
+
+The port also plays PC Engine CD games from ISO, CUE/BIN and CHD images with
+your own System Card. See the
+[CD guide](https://github.com/fes-system/fes-pce/blob/fes/boards/de25nano/pce/README.md#launch-a-cd).
+Two commercial CDs have run on a DE25: one reached the city controls and the
+other its title screen. Game compatibility varies. Backup RAM lasts until the
+next download and has no save export. The CD tests in this repository use
+synthetic data.
 
 The initial RTL comes from the [original FES development branch at
 f2dfd3eec](https://github.com/fes-system/fes/tree/f2dfd3eec9ff415731139b555ec98586a35d3a98/sources/misteross/cores/fes-pce).
