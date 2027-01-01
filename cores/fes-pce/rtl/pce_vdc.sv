@@ -438,7 +438,7 @@ module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
             0: rdata = {1'b0,busy,status};
             2: rdata = read_word[7:0];
             3: rdata = read_word[15:8];
-            default: rdata = 8'hff;
+            default: rdata = 8'h00; // $0001 drives no bits
         endcase
     end
 

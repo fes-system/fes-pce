@@ -186,6 +186,7 @@ struct Video {
 void bus_and_dma() {
     Video v;
     require(v.read(0x18) == 0, "plain machine VDC alias");
+    require(v.read(1) == 0 && v.read(5) == 0, "VDC port without data");
     v.palette(511, 0x1a5);
     v.write(0x7fc, 0x5a);
     v.write(0x7fd, 0);
